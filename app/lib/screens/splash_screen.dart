@@ -140,16 +140,16 @@ class _SplashScreenState extends State<SplashScreen>
     return GestureDetector(
       onTap: _enterHome,
       child: Scaffold(
-        backgroundColor: ShadowTheme.signalRed,
+        backgroundColor: ShadowTheme.bg,
         body: Stack(
           alignment: Alignment.center,
           children: [
-            // Expanding tactical shockwave rings
+            // Expanding Signal Red shockwave rings
             RepaintBoundary(
               child: AnimatedBuilder(
                 animation: _ringProgress,
                 builder: (_, __) => CustomPaint(
-                  size: const Size(260, 260),
+                  size: const Size(290, 290),
                   painter: _SplashShockwavePainter(_ringProgress.value),
                 ),
               ),
@@ -158,10 +158,10 @@ class _SplashScreenState extends State<SplashScreen>
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Rotating target-lock reticle + emblem
+                  // Rotating target-lock reticle + new ShadowTag emblem
                   SizedBox(
-                    width: 112,
-                    height: 112,
+                    width: 152,
+                    height: 152,
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
@@ -171,7 +171,7 @@ class _SplashScreenState extends State<SplashScreen>
                             builder: (_, __) => Transform.rotate(
                               angle: _reticleSpin.value * math.pi,
                               child: CustomPaint(
-                                size: const Size(106, 106),
+                                size: const Size(146, 146),
                                 painter: _ReticleBracketPainter(
                                   opacity: _iconFade.value,
                                 ),
@@ -184,16 +184,24 @@ class _SplashScreenState extends State<SplashScreen>
                           child: ScaleTransition(
                             scale: _iconScale,
                             child: Container(
-                              width: 68,
-                              height: 68,
-                              decoration: const BoxDecoration(
+                              width: 120,
+                              height: 120,
+                              decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: Colors.white,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: ShadowTheme.signalRed
+                                        .withValues(alpha: 0.42),
+                                    blurRadius: 28,
+                                    spreadRadius: 2,
+                                  ),
+                                ],
                               ),
-                              child: const Icon(
-                                Icons.radar_rounded,
-                                size: 38,
-                                color: ShadowTheme.signalRed,
+                              child: ClipOval(
+                                child: Image.asset(
+                                  'assets/logo.png',
+                                  fit: BoxFit.cover,
+                                ),
                               ),
                             ),
                           ),
@@ -201,7 +209,7 @@ class _SplashScreenState extends State<SplashScreen>
                       ],
                     ),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 22),
 
                   // Smooth tracking expansion wordmark
                   AnimatedBuilder(
@@ -225,7 +233,7 @@ class _SplashScreenState extends State<SplashScreen>
                       width: 150 * _lineScale.value,
                       height: 2.5,
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: ShadowTheme.signalRed,
                         borderRadius: BorderRadius.circular(2),
                       ),
                     ),
@@ -264,7 +272,7 @@ class _SplashShockwavePainter extends CustomPainter {
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.0 * (1 - p)
-          ..color = Colors.white.withValues(alpha: (1 - p) * 0.36),
+          ..color = ShadowTheme.signalRed.withValues(alpha: (1 - p) * 0.55),
       );
     }
   }
@@ -281,7 +289,7 @@ class _ReticleBracketPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = Colors.white.withValues(alpha: opacity * 0.65)
+      ..color = ShadowTheme.signalRed.withValues(alpha: opacity * 0.78)
       ..strokeWidth = 2.2
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
