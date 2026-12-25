@@ -15,6 +15,7 @@ abstract class GameSessionController extends ChangeNotifier {
   bool get isConnected;
   int? get lastLatencyMs;
   bool get isLowNetwork;
+  void pingNow();
   List<RadioMessage> get radioMessages;
   int get unreadRadioCount;
 
@@ -46,8 +47,8 @@ abstract class GameSessionController extends ChangeNotifier {
 /// - Live RTT latency tracking (`isLowNetwork` when RTT >= 900ms)
 class WorkerGameController extends GameSessionController {
   static const int _maxQueueSize = 25;
-  static const Duration _heartbeatInterval = Duration(seconds: 15);
-  static const Duration _staleTimeout = Duration(seconds: 32);
+  static const Duration _heartbeatInterval = Duration(seconds: 4);
+  static const Duration _staleTimeout = Duration(seconds: 28);
 
   final String workerBaseUrl;
   final String roomCode;
@@ -140,7 +141,8 @@ class WorkerGameController extends GameSessionController {
       _connected = true;
       _lastRxMs = DateTime.now().millisecondsSinceEpoch;
 
-      // Always re-join first on every reconnect, then flush queued actions.
+      // Always re-join first on every reconnect, measure ping immediately,
+      // then flush queued actions.
       _writeRaw({
         'type': 'join',
         'playerId': playerId,
@@ -148,6 +150,7 @@ class WorkerGameController extends GameSessionController {
         'role': initialRole.wire,
       });
       _flushQueue();
+      pingNow();
       _startHeartbeat();
 
       _sub = channel.stream.listen(
@@ -167,9 +170,11 @@ class WorkerGameController extends GameSessionController {
             final ts = (msg['ts'] as num?)?.toInt();
             if (ts != null) {
               final rtt = (_lastRxMs - ts).clamp(1, 30000);
-              final prevSlow = isLowNetwork;
+              final prev = _lastLatencyMs;
               _lastLatencyMs = rtt;
-              if (prevSlow != isLowNetwork) notifyListeners();
+              if (prev == null || (rtt - prev).abs() >= 5 || (prev < 150) != (rtt < 150) || (prev < 450) != (rtt < 450)) {
+                notifyListeners();
+              }
             }
             return;
           }
@@ -206,6 +211,12 @@ class WorkerGameController extends GameSessionController {
     } catch (e) {
       _markDisconnected('Failed to connect: $e');
     }
+  }
+
+  @override
+  void pingNow() {
+    if (_disposed || !_connected) return;
+    _writeRaw({'type': 'ping', 'ts': DateTime.now().millisecondsSinceEpoch});
   }
 
   void _startHeartbeat() {

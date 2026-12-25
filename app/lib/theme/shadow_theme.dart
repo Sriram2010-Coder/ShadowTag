@@ -276,6 +276,79 @@ Widget buildDarkOsmTileLayer({bool satellite = false}) {
   );
 }
 
+class PingBadge extends StatelessWidget {
+  final int? latencyMs;
+  final bool connected;
+  final VoidCallback? onTap;
+
+  const PingBadge({
+    super.key,
+    required this.latencyMs,
+    this.connected = true,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final ms = latencyMs;
+    final Color color;
+    final IconData icon;
+    final String label;
+
+    if (!connected) {
+      color = ShadowTheme.signalRed;
+      icon = Icons.wifi_off_rounded;
+      label = 'OFFLINE';
+    } else if (ms == null) {
+      color = ShadowTheme.textSecondary;
+      icon = Icons.signal_cellular_alt_rounded;
+      label = '-- ms';
+    } else if (ms < 150) {
+      color = ShadowTheme.runnerAccent;
+      icon = Icons.signal_cellular_alt_rounded;
+      label = '$ms ms';
+    } else if (ms < 450) {
+      color = ShadowTheme.warningAmber;
+      icon = Icons.signal_cellular_alt_2_bar_rounded;
+      label = '$ms ms';
+    } else {
+      color = ShadowTheme.signalRed;
+      icon = Icons.signal_cellular_alt_1_bar_rounded;
+      label = '$ms ms';
+    }
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: ShadowTheme.glass,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: color.withValues(alpha: connected ? 0.55 : 0.8),
+            width: 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: color),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: ShadowTheme.monoFont(
+                size: 11,
+                color: color,
+                letterSpacing: 0.2,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class TacticalPanel extends StatelessWidget {
   final Widget child;
   final Color accentColor;

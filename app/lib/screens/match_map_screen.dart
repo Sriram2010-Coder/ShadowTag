@@ -998,6 +998,12 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                       fontWeight: FontWeight.w900,
                                     ),
                                   ),
+                                  const SizedBox(width: 8),
+                                  PingBadge(
+                                    latencyMs: widget.controller.lastLatencyMs,
+                                    connected: widget.controller.isConnected,
+                                    onTap: widget.controller.pingNow,
+                                  ),
                                 ],
                               ),
                             ),

@@ -377,6 +377,18 @@ class _LobbyScreenState extends State<LobbyScreen> {
               'Lobby',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
             ),
+            actions: [
+              Padding(
+                padding: const EdgeInsets.only(right: 14),
+                child: Center(
+                  child: PingBadge(
+                    latencyMs: widget.controller.lastLatencyMs,
+                    connected: widget.controller.isConnected,
+                    onTap: widget.controller.pingNow,
+                  ),
+                ),
+              ),
+            ],
           ),
           bottomNavigationBar: SafeArea(
             child: Padding(

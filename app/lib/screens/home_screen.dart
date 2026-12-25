@@ -39,6 +39,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _fitnessEnabled = false;
   bool _isOffline = false;
   bool _checkingNetwork = false;
+  int? _homePingMs;
   Timer? _networkTimer;
   int _tab = 0;
 
@@ -62,37 +63,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<bool> _hasInternet() async {
-    final host = Uri.parse(workerHttpBaseUrl).host;
+  Future<({bool online, int? pingMs})> _probeServer() async {
+    final uri = Uri.parse('$workerHttpBaseUrl/health');
     for (var attempt = 0; attempt < 2; attempt++) {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(milliseconds: 4500);
       try {
-        final res = await InternetAddress.lookup(host)
+        final sw = Stopwatch()..start();
+        final req = await client
+            .getUrl(uri)
             .timeout(const Duration(milliseconds: 4500));
-        if (res.isNotEmpty && res.first.rawAddress.isNotEmpty) {
-          return true;
+        final resp =
+            await req.close().timeout(const Duration(milliseconds: 4500));
+        await resp.drain<void>();
+        sw.stop();
+        if (resp.statusCode >= 200 && resp.statusCode < 500) {
+          return (online: true, pingMs: sw.elapsedMilliseconds.clamp(1, 9999));
         }
       } catch (_) {
         if (attempt == 0) {
-          await Future<void>.delayed(const Duration(milliseconds: 400));
+          await Future<void>.delayed(const Duration(milliseconds: 350));
         }
+      } finally {
+        client.close(force: true);
       }
     }
-    return false;
+    return (online: false, pingMs: null);
   }
 
   Future<bool> _checkConnectivity({bool showSpinner = false}) async {
     if (showSpinner && mounted) {
       setState(() => _checkingNetwork = true);
     }
-    final online = await _hasInternet();
-    if (!mounted) return online;
-    if (_isOffline != !online || showSpinner) {
-      setState(() {
-        _isOffline = !online;
-        _checkingNetwork = false;
-      });
-    }
-    return online;
+    final result = await _probeServer();
+    if (!mounted) return result.online;
+    setState(() {
+      _isOffline = !result.online;
+      _homePingMs = result.pingMs;
+      _checkingNetwork = false;
+    });
+    return result.online;
   }
 
   Future<void> _showOfflineWarningDialog() async {
@@ -422,7 +432,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 style: ShadowTheme.brandFont(size: 18, letterSpacing: 1.8),
               ),
               const Spacer(),
-              if (_fitnessEnabled)
+              PingBadge(
+                latencyMs: _homePingMs,
+                connected: !_isOffline,
+                onTap: () => _checkConnectivity(showSpinner: true),
+              ),
+              if (_fitnessEnabled) ...[
+                const SizedBox(width: 6),
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -449,6 +465,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
+              ],
             ],
           ),
           const SizedBox(height: 18),
