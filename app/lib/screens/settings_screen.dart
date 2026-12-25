@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import '../config.dart';
 import '../services/fitness_integration_service.dart';
 import '../services/stats_service.dart';
-import '../services/storage_manager.dart';
 import '../services/update_service.dart';
 import '../theme/shadow_theme.dart';
 import '../widgets/update_sheet.dart';
@@ -29,10 +28,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Set<String> _connectedFitnessApps = {};
   Map<String, bool> _installedFitnessApps = {};
   AgentStats _stats = const AgentStats();
-  UpdateStoragePolicy _policy = UpdateStoragePolicy.resetStats;
-  int _keyCount = 0;
-  int _storageVersion = appStorageVersion;
-  String? _lastMigration;
   int _secretTapCount = 0;
 
   @override
@@ -54,10 +49,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       installed[p.id] = await FitnessIntegrationService.isInstalled(p);
     }
     final stats = await StatsService.load();
-    final policy = await StorageManager.getPolicy();
-    final keyCount = await StorageManager.getKeyCount();
-    final storageVersion = await StorageManager.getSavedVersion();
-    final lastMigration = await StorageManager.getLastMigration();
     if (!mounted) return;
     setState(() {
       _hapticsEnabled = haptics;
@@ -68,10 +59,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _connectedFitnessApps = connected;
       _installedFitnessApps = installed;
       _stats = stats;
-      _policy = policy;
-      _keyCount = keyCount;
-      _storageVersion = storageVersion;
-      _lastMigration = lastMigration;
     });
   }
 
@@ -489,59 +476,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'On app update',
-                      style: ShadowTheme.bodyFont(
-                        size: 14,
-                        weight: FontWeight.w700,
-                        color: ShadowTheme.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      'v$_storageVersion · $_keyCount keys',
-                      style: ShadowTheme.monoFont(
-                        size: 12,
-                        color: ShadowTheme.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                SegmentedButton<UpdateStoragePolicy>(
-                  segments: const [
-                    ButtonSegment(
-                      value: UpdateStoragePolicy.migrate,
-                      label: Text('Keep'),
-                    ),
-                    ButtonSegment(
-                      value: UpdateStoragePolicy.resetStats,
-                      label: Text('Reset'),
-                    ),
-                  ],
-                  selected: {
-                    _policy == UpdateStoragePolicy.wipeAll
-                        ? UpdateStoragePolicy.resetStats
-                        : _policy
-                  },
-                  onSelectionChanged: (sel) async {
-                    await StorageManager.setPolicy(sel.first);
-                    setState(() => _policy = sel.first);
-                  },
-                ),
-                if (_lastMigration != null) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    _lastMigration!,
-                    style: ShadowTheme.bodyFont(
-                      size: 12,
-                      color: ShadowTheme.warningAmber,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 14),
                 OutlinedButton.icon(
                   onPressed: () async {
                     ScaffoldMessenger.of(context).showSnackBar(
