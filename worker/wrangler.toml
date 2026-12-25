@@ -1,0 +1,17 @@
+name = "shadowtag-worker"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+
+[durable_objects]
+bindings = [
+  { name = "GAME_ROOM", class_name = "GameRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GameRoom"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "shadowtag-db"
+database_id = "2d50a98c-ae43-46d8-bc19-4a6f7c0dd0cd"

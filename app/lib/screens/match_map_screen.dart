@@ -1,0 +1,2233 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
+
+import '../models/game_models.dart';
+import '../services/game_engine.dart';
+import '../services/geo_math.dart';
+import '../services/haptics_service.dart';
+import '../services/lock_screen_service.dart';
+import '../services/stats_service.dart';
+import '../services/walkie_talkie_service.dart';
+import '../theme/shadow_theme.dart';
+import 'match_over_screen.dart';
+import 'tag_qr_screen.dart';
+
+class MatchMapScreen extends StatefulWidget {
+  final GameSessionController controller;
+  final bool revealModeBanner;
+
+  const MatchMapScreen({
+    super.key,
+    required this.controller,
+    this.revealModeBanner = false,
+  });
+
+  @override
+  State<MatchMapScreen> createState() => _MatchMapScreenState();
+}
+
+class _MatchMapScreenState extends State<MatchMapScreen>
+    with SingleTickerProviderStateMixin {
+  final MapController _mapController = MapController();
+  final WalkieTalkieService _walkieTalkie = WalkieTalkieService();
+  late final AnimationController _pulseController;
+  StreamSubscription<Position>? _gpsSub;
+  Timer? _countdownTimer;
+  Timer? _toastTimer;
+  Timer? _radioHoldTimer;
+  bool _radioHoldTriggered = false;
+  LatLng? _localGps;
+  LatLng? _lastTrackPoint;
+  double _distanceMeters = 0;
+  double _currentSpeedMps = 0;
+  bool _fitnessEnabled = false;
+  bool _satellite = false;
+  bool _locating = false;
+  bool _isTransmitting = false;
+  bool _radioMuted = false;
+  String? _lastAutoPlayedRadioId;
+  int? _oobStartedAtMs;
+  String? _shownLockTagKey;
+  String? _lastHandledEvent;
+  String? _lastShownError;
+  String? _eventToast;
+  bool _showSoloPad = false;
+  bool _navigatedToOver = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 2),
+    )..repeat();
+    _loadPrefs();
+    widget.controller.addListener(_onStateChanged);
+    _syncLockScreenTag();
+    _startGpsStream();
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+    if (widget.revealModeBanner) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final modeLabel =
+            widget.controller.state?.config.mode.label.toUpperCase();
+        if (mounted && modeLabel != null) {
+          _showToast('MODE REVEALED: $modeLabel');
+        }
+      });
+    }
+  }
+
+  Future<void> _loadPrefs() async {
+    final enabled = await StatsService.isFitnessEnabled();
+    final sat = await StatsService.isSatelliteMap();
+    if (mounted) {
+      setState(() {
+        _fitnessEnabled = enabled;
+        _satellite = sat;
+      });
+    }
+  }
+
+  Future<void> _toggleSatellite() async {
+    final next = !_satellite;
+    setState(() => _satellite = next);
+    await StatsService.setSatelliteMap(next);
+  }
+
+  Future<void> _recenterToMyLocation(LatLng fallback) async {
+    if (_locating) return;
+    if (_localGps != null) {
+      _mapController.move(_localGps!, 16.5);
+      return;
+    }
+    setState(() => _locating = true);
+    try {
+      final enabled = await Geolocator.isLocationServiceEnabled();
+      if (!enabled) {
+        _mapController.move(fallback, 16);
+        if (mounted) _showToast('TURN ON GPS');
+        return;
+      }
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied ||
+          perm == LocationPermission.deniedForever) {
+        _mapController.move(fallback, 16);
+        return;
+      }
+      Position? pos;
+      try {
+        pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            timeLimit: Duration(seconds: 8),
+          ),
+        );
+      } catch (_) {
+        pos = await Geolocator.getLastKnownPosition();
+      }
+      if (pos != null && mounted) {
+        final here = LatLng(pos.latitude, pos.longitude);
+        setState(() {
+          _localGps = here;
+          _recordMovement(pos!.latitude, pos.longitude, speedMps: pos.speed);
+        });
+        _mapController.move(here, 16.5);
+        await widget.controller.sendLocation(
+          pos.latitude,
+          pos.longitude,
+          health: _currentHealth(),
+        );
+      } else {
+        _mapController.move(fallback, 16);
+      }
+    } catch (_) {
+      _mapController.move(fallback, 16);
+    } finally {
+      if (mounted) setState(() => _locating = false);
+    }
+  }
+
+  void _syncLockScreenTag() {
+    final state = widget.controller.state;
+    if (state == null) return;
+    final self = state.self;
+    final isActiveRunner = self.role == PlayerRole.runner &&
+        self.tagCode != null &&
+        self.tagCode!.isNotEmpty &&
+        (state.phase == RoomPhase.headStart || state.phase == RoomPhase.active);
+
+    if (isActiveRunner) {
+      final key = '${state.roomCode}:${self.tagCode}';
+      if (_shownLockTagKey != key) {
+        _shownLockTagKey = key;
+        LockScreenService.setShowWhenLocked(true);
+        LockScreenService.showTagCode(
+          code: self.tagCode!,
+          roomCode: state.roomCode,
+          playerId: self.id,
+        );
+      }
+    } else if (_shownLockTagKey != null) {
+      _shownLockTagKey = null;
+      LockScreenService.clearTagCode();
+      LockScreenService.setShowWhenLocked(false);
+    }
+  }
+
+  void _openRunnerTagQr(RoomState state) {
+    final code = state.self.tagCode;
+    if (code == null || code.isEmpty) {
+      _showToast('TAG CODE UNAVAILABLE');
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => RunnerTagQrScreen(
+          roomCode: state.roomCode,
+          playerId: state.self.id,
+          nickname: state.self.nickname,
+          tagCode: code,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openHunterScanner() async {
+    final code = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
+        builder: (_) => const HunterQrScannerScreen(),
+      ),
+    );
+    if (code != null && code.isNotEmpty) {
+      await widget.controller.tagByCode(code);
+    }
+  }
+
+  void _recordMovement(double lat, double lng, {double? speedMps}) {
+    final next = LatLng(lat, lng);
+    if (_lastTrackPoint != null) {
+      final delta = haversineMeters(
+        _lastTrackPoint!.latitude,
+        _lastTrackPoint!.longitude,
+        next.latitude,
+        next.longitude,
+      );
+      if (delta >= 2.0 && delta <= 150.0) {
+        _distanceMeters += delta;
+      }
+    }
+    _lastTrackPoint = next;
+    if (speedMps != null && speedMps >= 0) {
+      _currentSpeedMps = speedMps;
+    }
+  }
+
+  HealthDetails _currentHealth() {
+    final cal = (_distanceMeters / 1000.0) * 65.0;
+    final kmh = _currentSpeedMps * 3.6;
+    final stamina =
+        (100 - (_distanceMeters / 25).round()).clamp(20, 100).toInt();
+    return HealthDetails(
+      distanceMeters: _distanceMeters,
+      calories: cal,
+      paceKmh: kmh,
+      staminaPercent: stamina,
+    );
+  }
+
+  Future<void> _startGpsStream() async {
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied ||
+          perm == LocationPermission.deniedForever) {
+        return;
+      }
+
+      _gpsSub = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.best,
+          distanceFilter: 3,
+        ),
+      ).listen((pos) {
+        final next = LatLng(pos.latitude, pos.longitude);
+        setState(() {
+          _localGps = next;
+          _recordMovement(pos.latitude, pos.longitude, speedMps: pos.speed);
+        });
+        widget.controller.sendLocation(
+          pos.latitude,
+          pos.longitude,
+          health: _currentHealth(),
+        );
+      });
+    } catch (_) {
+      // Fallback for simulators/indoor devices.
+    }
+  }
+
+  void _showToast(String text) {
+    _toastTimer?.cancel();
+    setState(() => _eventToast = text);
+    _toastTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _eventToast = null);
+    });
+  }
+
+  void _onStateChanged() {
+    final state = widget.controller.state;
+    if (!mounted || state == null) return;
+
+    final ev = widget.controller.lastEvent;
+    if (ev != null && ev != _lastHandledEvent) {
+      _lastHandledEvent = ev;
+      if (ev == 'ping_drop') {
+        HapticsService.pingDrop();
+        _showToast('PING DROPPED');
+      } else if (ev == 'zone_shrink') {
+        HapticsService.zoneShrink();
+        _showToast('FINAL ZONE REACHED');
+      } else if (ev == 'oob_exposed') {
+        HapticsService.outOfBoundsWarning();
+        _showToast('GPS EXPOSED');
+      } else if (ev == 'hunt_started') {
+        HapticsService.zoneShrink();
+        _showToast('HUNT BEGINS');
+      } else if (ev == 'item_used') {
+        _showToast('ITEM ACTIVE');
+      } else if (ev == 'player_tagged') {
+        _showToast('RUNNER TAGGED');
+      } else if (ev == 'tag_code_invalid') {
+        _showToast('INVALID TAG CODE');
+      }
+    }
+
+    final err = widget.controller.errorMessage;
+    if (err != null && err != _lastShownError) {
+      _lastShownError = err;
+      _showToast(err.toUpperCase());
+    } else if (err == null) {
+      _lastShownError = null;
+    }
+
+    final radioList = widget.controller.radioMessages;
+    if (radioList.isNotEmpty) {
+      final latest = radioList.last;
+      if (latest.id != _lastAutoPlayedRadioId &&
+          latest.senderId != state.self.id &&
+          latest.hasAudio &&
+          !_radioMuted) {
+        _lastAutoPlayedRadioId = latest.id;
+        _walkieTalkie.playBase64(latest.audioBase64!);
+      }
+    }
+
+    _syncLockScreenTag();
+
+    if (!_navigatedToOver && state.phase == RoomPhase.ended) {
+      _navigatedToOver = true;
+      LockScreenService.clearTagCode();
+      LockScreenService.setShowWhenLocked(false);
+      final calories = (_distanceMeters / 1000.0) * 65.0;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => MatchOverScreen(
+            controller: widget.controller,
+            distanceMeters: _distanceMeters,
+            calories: calories,
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _startPtt(PlayerRole role) async {
+    if (role != PlayerRole.hunter && role != PlayerRole.runner) return;
+    if (_isTransmitting) return;
+    final ok = await _walkieTalkie.startRecording();
+    if (!ok) {
+      if (mounted) _showToast('MIC PERMISSION NEEDED');
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    if (mounted) setState(() => _isTransmitting = true);
+  }
+
+  Future<void> _stopPtt() async {
+    if (!_isTransmitting) return;
+    if (mounted) setState(() => _isTransmitting = false);
+    final recorded = await _walkieTalkie.stopAndEncode();
+    if (recorded == null) {
+      if (mounted) _showToast('HOLD MIC TO TALK');
+      return;
+    }
+    HapticFeedback.lightImpact();
+    await widget.controller.sendRadioMessage(
+      audioBase64: recorded.base64,
+      durationMs: recorded.durationMs,
+    );
+  }
+
+  void _onRadioPointerDown() {
+    _radioHoldTriggered = false;
+    _radioHoldTimer?.cancel();
+    _radioHoldTimer = Timer(const Duration(seconds: 20), () {
+      _radioHoldTriggered = true;
+      HapticFeedback.heavyImpact();
+      if (mounted) _openDevPasscodeDialog();
+    });
+  }
+
+  void _onRadioPointerUp() {
+    _radioHoldTimer?.cancel();
+  }
+
+  Future<void> _openDevPasscodeDialog() async {
+    final code = await showDialog<String>(
+      context: context,
+      builder: (_) => const _DevPasscodeDialog(),
+    );
+    if (code != null && code.trim() == '0811') {
+      await widget.controller.triggerDevReveal('0811');
+    }
+  }
+
+  void _showSquadAndRadioSheet(RoomState state, {int initialTab = 0}) {
+    widget.controller.markRadioRead();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: ShadowTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => _SquadAndRadioSheet(
+        controller: widget.controller,
+        walkieTalkie: _walkieTalkie,
+        fitnessEnabled: _fitnessEnabled,
+        initialTab: initialTab,
+      ),
+    );
+  }
+
+  String _elapsedClock(int? startedAtMs) {
+    if (startedAtMs == null) return '00:00';
+    final total = ((DateTime.now().millisecondsSinceEpoch - startedAtMs) / 1000)
+        .floor()
+        .clamp(0, 359999);
+    final m = (total ~/ 60).toString().padLeft(2, '0');
+    final s = (total % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  String _clockUntil(int? targetMs) {
+    if (targetMs == null) return '--:--';
+    final total = ((targetMs - DateTime.now().millisecondsSinceEpoch) / 1000)
+        .ceil()
+        .clamp(0, 9999);
+    final m = (total ~/ 60).toString().padLeft(2, '0');
+    final s = (total % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  double _pingProgress(RoomState state) {
+    final next = state.nextPingAt;
+    if (next == null) return 0;
+    final total = state.config.pingIntervalSeconds * 1000;
+    final left = (next - DateTime.now().millisecondsSinceEpoch).clamp(0, total);
+    return 1.0 - (left / total);
+  }
+
+  double _shrinkProgress(RoomState state) {
+    if (state.phase != RoomPhase.active) return 0;
+    final startMs = state.headStartEndsAt;
+    final endMs = _shrinkEndsAtMs(state);
+    if (startMs == null || endMs == null) return 0;
+    final total = (endMs - startMs).clamp(1000, 36000000);
+    final elapsed =
+        (DateTime.now().millisecondsSinceEpoch - startMs).clamp(0, total);
+    return elapsed / total;
+  }
+
+  int? _shrinkEndsAtMs(RoomState state) {
+    if (state.nextZoneShrinkAt != null) return state.nextZoneShrinkAt;
+    final startMs = state.headStartEndsAt;
+    final roundEndMs = state.roundEndsAt;
+    if (startMs != null && roundEndMs != null) {
+      final activeMs = (roundEndMs - startMs).clamp(60000, 36000000);
+      final reserveMs = (activeMs * 0.15).floor().clamp(0, 300000);
+      final shrinkMs = (activeMs - reserveMs).clamp(30000, activeMs);
+      return startMs + shrinkMs;
+    }
+    return null;
+  }
+
+  String _formatAcross(double radiusMeters) {
+    final diam = radiusMeters * 2;
+    if (diam >= 1000) return '${(diam / 1000).toStringAsFixed(1)} km across';
+    return '${diam.round()}m across';
+  }
+
+  String _oobCountdownLabel() {
+    if (_oobStartedAtMs == null) return 'RETURN IN 30s';
+    final elapsed =
+        ((DateTime.now().millisecondsSinceEpoch - _oobStartedAtMs!) / 1000)
+            .floor();
+    final left = 30 - elapsed;
+    if (left <= 0) return 'GPS EXPOSED TO HUNTERS';
+    return 'RETURN IN ${left}s';
+  }
+
+  @override
+  void dispose() {
+    _gpsSub?.cancel();
+    _countdownTimer?.cancel();
+    _toastTimer?.cancel();
+    _radioHoldTimer?.cancel();
+    _pulseController.dispose();
+    _walkieTalkie.dispose();
+    LockScreenService.clearTagCode();
+    LockScreenService.setShowWhenLocked(false);
+    widget.controller.removeListener(_onStateChanged);
+    if (!_navigatedToOver) {
+      widget.controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final state = widget.controller.state;
+        if (state == null) {
+          return const Scaffold(
+            body: Center(
+              child: CircularProgressIndicator(color: ShadowTheme.signalRed),
+            ),
+          );
+        }
+
+        final self = state.self;
+        final zoneCenter = LatLng(
+          state.config.zoneCenter.lat,
+          state.config.zoneCenter.lng,
+        );
+        final selfLatLng = _localGps ??
+            (self.lastPosition != null
+                ? LatLng(self.lastPosition!.lat, self.lastPosition!.lng)
+                : zoneCenter);
+
+        final distFromCenter = haversineMeters(
+          selfLatLng.latitude,
+          selfLatLng.longitude,
+          zoneCenter.latitude,
+          zoneCenter.longitude,
+        );
+        final customPoly = state.config.customPolygon;
+        final hasCustomShape = customPoly.length >= 3;
+        final initRadius = state.config.initialZoneRadiusMeters <= 0
+            ? 1.0
+            : state.config.initialZoneRadiusMeters;
+        final minRadius = state.config.minZoneRadiusMeters;
+        final shrinkProgress = _shrinkProgress(state);
+        final shrinkEndsAtMs = _shrinkEndsAtMs(state);
+        final isShrinkingDone =
+            state.phase == RoomPhase.active && shrinkProgress >= 1.0;
+        final canShrinkMore = !isShrinkingDone && initRadius > minRadius + 0.5;
+        // Smooth continuous shrink across the full timer duration!
+        final currentRadius = state.phase == RoomPhase.active
+            ? (initRadius - (initRadius - minRadius) * shrinkProgress)
+                .clamp(minRadius, initRadius)
+            : initRadius;
+        final currentScale = (currentRadius / initRadius).clamp(0.15, 1.0);
+        final finalScale = (minRadius / initRadius).clamp(0.15, 1.0);
+        final rawPolyTuples = customPoly.map((p) => (p.lat, p.lng)).toList();
+        final activePolyTuples = hasCustomShape
+            ? scalePolygon(rawPolyTuples, currentScale)
+            : const <(double, double)>[];
+        final nextPolyTuples = hasCustomShape && canShrinkMore
+            ? scalePolygon(rawPolyTuples, finalScale)
+            : const <(double, double)>[];
+
+        final isOutOfBounds = self.role == PlayerRole.runner &&
+            (hasCustomShape
+                ? !isPointInPolygon(
+                    selfLatLng.latitude,
+                    selfLatLng.longitude,
+                    activePolyTuples,
+                  )
+                : distFromCenter > currentRadius);
+        if (isOutOfBounds) {
+          _oobStartedAtMs ??= DateTime.now().millisecondsSinceEpoch;
+        } else {
+          _oobStartedAtMs = null;
+        }
+
+        final runnersLeft =
+            state.players.where((p) => p.role == PlayerRole.runner).length;
+        final totalRunners = state.players
+            .where((p) =>
+                p.role == PlayerRole.runner || p.role == PlayerRole.spectator)
+            .length;
+        final safeTotalRunners = totalRunners == 0 ? 1 : totalRunners;
+        final isImposter = state.config.mode == GameMode.imposter;
+
+        final soloCtrl = widget.controller is SoloBotGameController
+            ? widget.controller as SoloBotGameController
+            : null;
+        final km = (_distanceMeters / 1000.0).toStringAsFixed(2);
+        final kcal = ((_distanceMeters / 1000.0) * 65.0).round();
+
+        return Scaffold(
+          body: Stack(
+            children: [
+              FlutterMap(
+                mapController: _mapController,
+                options: MapOptions(
+                  initialCenter: selfLatLng,
+                  initialZoom: 15.5,
+                ),
+                children: [
+                  buildDarkOsmTileLayer(satellite: _satellite),
+                  if (hasCustomShape)
+                    PolygonLayer(
+                      polygons: [
+                        Polygon(
+                          points: activePolyTuples
+                              .map((p) => LatLng(p.$1, p.$2))
+                              .toList(),
+                          color: ShadowTheme.signalRed.withValues(alpha: 0.08),
+                          borderColor: ShadowTheme.signalRed,
+                          borderStrokeWidth: 2.5,
+                        ),
+                        if (nextPolyTuples.length >= 3)
+                          Polygon(
+                            points: nextPolyTuples
+                                .map((p) => LatLng(p.$1, p.$2))
+                                .toList(),
+                            color: Colors.transparent,
+                            borderColor:
+                                ShadowTheme.warningAmber.withValues(alpha: 0.75),
+                            borderStrokeWidth: 1.8,
+                          ),
+                      ],
+                    )
+                  else
+                    CircleLayer(
+                      circles: [
+                        CircleMarker(
+                          point: zoneCenter,
+                          radius: currentRadius,
+                          useRadiusInMeter: true,
+                          color: ShadowTheme.signalRed.withValues(alpha: 0.06),
+                          borderColor: ShadowTheme.signalRed,
+                          borderStrokeWidth: 2.5,
+                        ),
+                        if (canShrinkMore)
+                          CircleMarker(
+                            point: zoneCenter,
+                            radius: minRadius,
+                            useRadiusInMeter: true,
+                            color: Colors.transparent,
+                            borderColor: ShadowTheme.warningAmber
+                                .withValues(alpha: 0.75),
+                            borderStrokeWidth: 1.8,
+                          ),
+                      ],
+                    ),
+                  MarkerLayer(
+                    markers: [
+                      for (final ping in state.pings)
+                        Marker(
+                          point: LatLng(ping.lat, ping.lng),
+                          width: 96,
+                          height: 54,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: ShadowTheme.bg.withValues(alpha: 0.92),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: ShadowTheme.warningAmber,
+                                  ),
+                                ),
+                                child: Text(
+                                  '${ping.nickname} · ${ping.ageLabel}',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: ShadowTheme.warningAmber,
+                                  ),
+                                ),
+                              ),
+                              const Icon(
+                                Icons.location_searching,
+                                color: ShadowTheme.warningAmber,
+                                size: 22,
+                              ),
+                            ],
+                          ),
+                        ),
+                      for (final player in state.players)
+                        if (player.id != self.id && player.lastPosition != null)
+                          Marker(
+                            point: LatLng(
+                              player.lastPosition!.lat,
+                              player.lastPosition!.lng,
+                            ),
+                            width: 78,
+                            height: 44,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.78),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    player.nickname,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                Icon(
+                                  Icons.circle,
+                                  size: 14,
+                                  color: player.role == PlayerRole.hunter
+                                      ? ShadowTheme.signalRed
+                                      : ShadowTheme.runnerAccent,
+                                ),
+                              ],
+                            ),
+                          ),
+                      // YOU marker (Scram-style pill + pulsing dot)
+                      Marker(
+                        point: selfLatLng,
+                        width: 110,
+                        height: 48,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            AnimatedBuilder(
+                              animation: _pulseController,
+                              builder: (_, __) {
+                                final color = self.role == PlayerRole.hunter
+                                    ? ShadowTheme.signalRed
+                                    : ShadowTheme.runnerAccent;
+                                return Container(
+                                  width: 18,
+                                  height: 18,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: color,
+                                    border: Border.all(
+                                      color: Colors.white,
+                                      width: 2.5,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: color.withValues(
+                                          alpha: 0.4 +
+                                              (_pulseController.value * 0.4),
+                                        ),
+                                        blurRadius:
+                                            8 + (_pulseController.value * 10),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Text(
+                                'YOU',
+                                style: TextStyle(
+                                  color: Colors.black,
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 10,
+                                  letterSpacing: 0.6,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+
+              // Scram-Style Split Top HUD
+              SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        decoration: BoxDecoration(
+                          color: ShadowTheme.glass,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: isOutOfBounds
+                                ? ShadowTheme.signalRed
+                                : Colors.white.withValues(alpha: 0.1),
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            IntrinsicHeight(
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(14),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            state.phase == RoomPhase.headStart
+                                                ? 'Head start'
+                                                : 'Time left',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              color: ShadowTheme.textSecondary,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            state.phase == RoomPhase.headStart
+                                                ? _clockUntil(
+                                                    state.headStartEndsAt)
+                                                : (state.roundEndsAt != null
+                                                    ? _clockUntil(
+                                                        state.roundEndsAt)
+                                                    : _elapsedClock(
+                                                        state.startedAt)),
+                                            style: ShadowTheme.monoFont(
+                                              size: 28,
+                                              letterSpacing: -0.5,
+                                              color: state.phase ==
+                                                          RoomPhase.active &&
+                                                      state.roundEndsAt !=
+                                                          null &&
+                                                      (state.roundEndsAt! -
+                                                              DateTime.now()
+                                                                  .millisecondsSinceEpoch) <
+                                                          120000
+                                                  ? ShadowTheme.signalRed
+                                                  : Colors.white,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  Container(
+                                    width: 1,
+                                    color: ShadowTheme.border,
+                                  ),
+                                  Expanded(
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(14),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              const Text(
+                                                'Next ping',
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  color:
+                                                      ShadowTheme.textSecondary,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                              Text(
+                                                state.phase ==
+                                                        RoomPhase.headStart
+                                                    ? _clockUntil(
+                                                        state.headStartEndsAt)
+                                                    : _clockUntil(
+                                                        state.nextPingAt),
+                                                style: ShadowTheme.monoFont(
+                                                  size: 12,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 8),
+                                          ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                            child: LinearProgressIndicator(
+                                              value: _pingProgress(state),
+                                              minHeight: 5,
+                                              backgroundColor:
+                                                  ShadowTheme.surfaceElevated,
+                                              valueColor:
+                                                  const AlwaysStoppedAnimation<
+                                                      Color>(
+                                                ShadowTheme.signalRed,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 8),
+                                          Text(
+                                            canShrinkMore
+                                                ? '${_formatAcross(currentRadius)} · shrinks in ${_clockUntil(shrinkEndsAtMs)}'
+                                                : '${_formatAcross(currentRadius)} · Final zone',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 10.5,
+                                              color: ShadowTheme.textSecondary,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const Divider(color: ShadowTheme.border, height: 1),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  const Text(
+                                    'Runners left',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: ShadowTheme.textSecondary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(4),
+                                      child: LinearProgressIndicator(
+                                        value: isImposter
+                                            ? 1.0
+                                            : runnersLeft / safeTotalRunners,
+                                        minHeight: 6,
+                                        backgroundColor:
+                                            ShadowTheme.surfaceElevated,
+                                        valueColor:
+                                            const AlwaysStoppedAnimation<Color>(
+                                          Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    isImposter
+                                        ? 'Hidden'
+                                        : '$runnersLeft of $safeTotalRunners',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (_fitnessEnabled) ...[
+                              const Divider(
+                                  color: ShadowTheme.border, height: 1),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 7,
+                                ),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'DIST $km km',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w900,
+                                        color: ShadowTheme.fitnessLime,
+                                      ),
+                                    ),
+                                    Text(
+                                      '$kcal kcal',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w900,
+                                        color: ShadowTheme.warningAmber,
+                                      ),
+                                    ),
+                                    Text(
+                                      'STAMINA ${_currentHealth().staminaPercent}%',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      if (_eventToast != null) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: ShadowTheme.signalRed,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            _eventToast!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w900,
+                              fontSize: 12,
+                              letterSpacing: 1,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (isOutOfBounds) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: ShadowTheme.signalRed,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            'OUT OF BOUNDS · ${_oobCountdownLabel()}',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w900,
+                              fontSize: 12,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+
+              if (self.role == PlayerRole.hunter ||
+                  self.role == PlayerRole.runner) ...[
+                Positioned(
+                  right: 12,
+                  bottom: soloCtrl != null ? 426 : 368,
+                  child: FloatingActionButton.small(
+                    heroTag: 'radio_mute_btn',
+                    backgroundColor: _radioMuted
+                        ? ShadowTheme.surfaceElevated
+                        : ShadowTheme.glass,
+                    foregroundColor: _radioMuted
+                        ? ShadowTheme.textSecondary
+                        : Colors.white,
+                    tooltip: _radioMuted ? 'Unmute radio' : 'Mute radio',
+                    onPressed: () =>
+                        setState(() => _radioMuted = !_radioMuted),
+                    child: Icon(
+                      _radioMuted
+                          ? Icons.volume_off_rounded
+                          : Icons.volume_up_rounded,
+                    ),
+                  ),
+                ),
+                Positioned(
+                  right: 10,
+                  bottom: soloCtrl != null ? 360 : 302,
+                  child: Listener(
+                    onPointerDown: (_) => _startPtt(self.role),
+                    onPointerUp: (_) => _stopPtt(),
+                    onPointerCancel: (_) => _stopPtt(),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 120),
+                      width: _isTransmitting ? 56 : 50,
+                      height: _isTransmitting ? 56 : 50,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _isTransmitting
+                            ? ShadowTheme.signalRed
+                            : ShadowTheme.surfaceElevated,
+                        border: Border.all(
+                          color: _isTransmitting
+                              ? Colors.white
+                              : (self.role == PlayerRole.hunter
+                                  ? ShadowTheme.signalRed
+                                  : ShadowTheme.runnerAccent),
+                          width: 2,
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.mic_rounded,
+                        color: _isTransmitting
+                            ? Colors.white
+                            : (self.role == PlayerRole.hunter
+                                ? ShadowTheme.signalRed
+                                : ShadowTheme.runnerAccent),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+
+              Positioned(
+                right: 12,
+                bottom: soloCtrl != null ? 302 : 244,
+                child: FloatingActionButton.small(
+                  heroTag: 'my_location_btn',
+                  backgroundColor: ShadowTheme.surfaceElevated,
+                  foregroundColor: const Color(0xFF4285F4),
+                  tooltip: 'My location',
+                  onPressed: _locating
+                      ? null
+                      : () => _recenterToMyLocation(selfLatLng),
+                  child: _locating
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Color(0xFF4285F4),
+                          ),
+                        )
+                      : const Icon(Icons.my_location_rounded),
+                ),
+              ),
+
+              Positioned(
+                right: 12,
+                bottom: soloCtrl != null ? 248 : 190,
+                child: FloatingActionButton.small(
+                  heroTag: 'map_style_btn',
+                  backgroundColor: _satellite
+                      ? ShadowTheme.signalRed
+                      : ShadowTheme.surfaceElevated,
+                  foregroundColor: Colors.white,
+                  tooltip: _satellite ? 'Dark map' : 'Satellite map',
+                  onPressed: _toggleSatellite,
+                  child: Icon(
+                    _satellite
+                        ? Icons.dark_mode_rounded
+                        : Icons.satellite_alt_rounded,
+                  ),
+                ),
+              ),
+
+              if (soloCtrl != null)
+                Positioned(
+                  right: 12,
+                  bottom: 190,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      if (_showSoloPad)
+                        Container(
+                          padding: const EdgeInsets.all(6),
+                          margin: const EdgeInsets.only(bottom: 6),
+                          decoration: BoxDecoration(
+                            color: ShadowTheme.glass,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: ShadowTheme.borderBright),
+                          ),
+                          child: Column(
+                            children: [
+                              IconButton(
+                                icon: const Icon(Icons.keyboard_arrow_up),
+                                onPressed: () {
+                                  soloCtrl.nudgeHuman(25, 0);
+                                  final p = soloCtrl.state?.self.lastPosition;
+                                  if (p != null) {
+                                    setState(() => _recordMovement(p.lat, p.lng,
+                                        speedMps: 3.5));
+                                  }
+                                },
+                              ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    icon: const Icon(Icons.keyboard_arrow_left),
+                                    onPressed: () {
+                                      soloCtrl.nudgeHuman(0, -25);
+                                      final p =
+                                          soloCtrl.state?.self.lastPosition;
+                                      if (p != null) {
+                                        setState(() => _recordMovement(
+                                            p.lat, p.lng,
+                                            speedMps: 3.5));
+                                      }
+                                    },
+                                  ),
+                                  IconButton(
+                                    icon:
+                                        const Icon(Icons.keyboard_arrow_right),
+                                    onPressed: () {
+                                      soloCtrl.nudgeHuman(0, 25);
+                                      final p =
+                                          soloCtrl.state?.self.lastPosition;
+                                      if (p != null) {
+                                        setState(() => _recordMovement(
+                                            p.lat, p.lng,
+                                            speedMps: 3.5));
+                                      }
+                                    },
+                                  ),
+                                ],
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.keyboard_arrow_down),
+                                onPressed: () {
+                                  soloCtrl.nudgeHuman(-25, 0);
+                                  final p = soloCtrl.state?.self.lastPosition;
+                                  if (p != null) {
+                                    setState(() => _recordMovement(p.lat, p.lng,
+                                        speedMps: 3.5));
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      FloatingActionButton.small(
+                        heroTag: 'walk_pad',
+                        backgroundColor: ShadowTheme.surfaceElevated,
+                        foregroundColor: Colors.white,
+                        onPressed: () =>
+                            setState(() => _showSoloPad = !_showSoloPad),
+                        child: const Icon(Icons.gamepad_outlined),
+                      ),
+                    ],
+                  ),
+                ),
+
+              // Bottom Scram-style Status + Floating Dock
+              Positioned(
+                left: 14,
+                right: 14,
+                bottom: 14,
+                child: SafeArea(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_isTransmitting)
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: ShadowTheme.signalRed,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            'TRANSMITTING TO ${self.role == PlayerRole.hunter ? "HUNTERS" : "RUNNERS"}…',
+                            textAlign: TextAlign.center,
+                            style: ShadowTheme.badgeFont(
+                              size: 11.5,
+                              letterSpacing: 1.0,
+                            ),
+                          ),
+                        )
+                      else if (widget.controller.radioMessages.isNotEmpty)
+                        InkWell(
+                          onTap: () =>
+                              _showSquadAndRadioSheet(state, initialTab: 0),
+                          borderRadius: BorderRadius.circular(14),
+                          child: Container(
+                            width: double.infinity,
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 9,
+                            ),
+                            decoration: BoxDecoration(
+                              color: ShadowTheme.glass,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.1),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  widget.controller.radioMessages.last.hasAudio
+                                      ? Icons.graphic_eq_rounded
+                                      : Icons.radio_rounded,
+                                  size: 16,
+                                  color: self.role == PlayerRole.hunter
+                                      ? ShadowTheme.signalRed
+                                      : ShadowTheme.runnerAccent,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    () {
+                                      final last =
+                                          widget.controller.radioMessages.last;
+                                      final msgText = last.hasAudio
+                                          ? 'Voice (${((last.durationMs ?? 1000) / 1000).ceil()}s)'
+                                          : (last.text ?? '');
+                                      return '${last.senderNickname}: $msgText';
+                                    }(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: ShadowTheme.bodyFont(
+                                      size: 12.5,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                                const Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 18,
+                                  color: ShadowTheme.textSecondary,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (state.phase == RoomPhase.headStart &&
+                          self.role == PlayerRole.hunter)
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          decoration: BoxDecoration(
+                            color: ShadowTheme.glass,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.1),
+                            ),
+                          ),
+                          child: Column(
+                            children: [
+                              const Text(
+                                'Runners are hiding',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w900,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                "You're out in ${_clockUntil(state.headStartEndsAt)}",
+                                style: ShadowTheme.bodyFont(
+                                  size: 12.5,
+                                  color: ShadowTheme.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (self.role == PlayerRole.runner ||
+                          self.role == PlayerRole.hunter)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: ShadowTheme.glass,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.08),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              if (state.config.itemsEnabled &&
+                                  self.role == PlayerRole.runner) ...[
+                                Expanded(
+                                  child: _SmallActionChip(
+                                    label: self.ghostCloakActive
+                                        ? 'Cloak ON'
+                                        : 'Cloak (${self.itemsRemaining['ghost_cloak'] ?? 0})',
+                                    color: ShadowTheme.tacticalViolet,
+                                    onTap: (self.itemsRemaining['ghost_cloak'] ??
+                                                0) >
+                                            0
+                                        ? () => widget.controller.useItem(
+                                              TacticalItemType.ghostCloak,
+                                            )
+                                        : null,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: _SmallActionChip(
+                                    label:
+                                        'Decoy (${self.itemsRemaining['decoy'] ?? 0})',
+                                    color: ShadowTheme.warningAmber,
+                                    onTap:
+                                        (self.itemsRemaining['decoy'] ?? 0) > 0
+                                            ? () => widget.controller.useItem(
+                                                  TacticalItemType.decoy,
+                                                )
+                                            : null,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              if (state.config.itemsEnabled &&
+                                  self.role == PlayerRole.hunter) ...[
+                                Expanded(
+                                  child: _SmallActionChip(
+                                    label:
+                                        'Pulse (${self.itemsRemaining['pulse_scan'] ?? 0})',
+                                    color: ShadowTheme.tacticalViolet,
+                                    onTap: (self.itemsRemaining['pulse_scan'] ??
+                                                0) >
+                                            0
+                                        ? () => widget.controller.useItem(
+                                              TacticalItemType.pulseScan,
+                                            )
+                                        : null,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              if (self.role == PlayerRole.hunter)
+                                Expanded(
+                                  child: _SmallActionChip(
+                                    label: 'Scan Tag QR',
+                                    color: ShadowTheme.signalRed,
+                                    onTap: _openHunterScanner,
+                                  ),
+                                ),
+                              if (self.role == PlayerRole.runner)
+                                Expanded(
+                                  child: _SmallActionChip(
+                                    label: 'My Tag QR',
+                                    color: ShadowTheme.runnerDeep,
+                                    onTap: () => _openRunnerTagQr(state),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xF014100F),
+                                borderRadius: BorderRadius.circular(36),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.08),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 10,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: ShadowTheme.signalRedSoft,
+                                        borderRadius: BorderRadius.circular(28),
+                                      ),
+                                      child: const Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Icon(
+                                            Icons.map_rounded,
+                                            size: 18,
+                                            color: ShadowTheme.signalRed,
+                                          ),
+                                          SizedBox(width: 6),
+                                          Text(
+                                            'Map',
+                                            style: TextStyle(
+                                              color: ShadowTheme.signalRed,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: Listener(
+                                      onPointerDown: (_) =>
+                                          _onRadioPointerDown(),
+                                      onPointerUp: (_) => _onRadioPointerUp(),
+                                      onPointerCancel: (_) =>
+                                          _onRadioPointerUp(),
+                                      child: InkWell(
+                                        onTap: () {
+                                          if (_radioHoldTriggered) {
+                                            _radioHoldTriggered = false;
+                                            return;
+                                          }
+                                          _showSquadAndRadioSheet(
+                                            state,
+                                            initialTab: 0,
+                                          );
+                                        },
+                                        borderRadius: BorderRadius.circular(28),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            vertical: 10,
+                                          ),
+                                          child: Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              const Icon(
+                                                Icons.sensors_rounded,
+                                                size: 18,
+                                                color:
+                                                    ShadowTheme.textSecondary,
+                                              ),
+                                              const SizedBox(width: 6),
+                                              const Text(
+                                                'Radio',
+                                                style: TextStyle(
+                                                  color:
+                                                      ShadowTheme.textSecondary,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                              ),
+                                              if (widget.controller
+                                                      .unreadRadioCount >
+                                                  0) ...[
+                                                const SizedBox(width: 6),
+                                                Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                    horizontal: 6,
+                                                    vertical: 2,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color:
+                                                        ShadowTheme.signalRed,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            10),
+                                                  ),
+                                                  child: Text(
+                                                    '${widget.controller.unreadRadioCount}',
+                                                    style: const TextStyle(
+                                                      fontSize: 10,
+                                                      fontWeight:
+                                                          FontWeight.w900,
+                                                      color: Colors.white,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (self.isHost) ...[
+                            const SizedBox(width: 10),
+                            FloatingActionButton(
+                              heroTag: 'more_btn',
+                              backgroundColor: const Color(0xF014100F),
+                              foregroundColor: Colors.white,
+                              onPressed: widget.controller.endMatch,
+                              child: const Icon(Icons.stop_rounded),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SmallActionChip extends StatelessWidget {
+  final String label;
+  final Color color;
+  final VoidCallback? onTap;
+
+  const _SmallActionChip({
+    required this.label,
+    required this.color,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 8),
+        decoration: BoxDecoration(
+          color: enabled ? color : ShadowTheme.surfaceElevated,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w900,
+            color: enabled
+                ? (color == ShadowTheme.warningAmber
+                    ? Colors.black
+                    : Colors.white)
+                : ShadowTheme.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SquadAndRadioSheet extends StatefulWidget {
+  final GameSessionController controller;
+  final WalkieTalkieService walkieTalkie;
+  final bool fitnessEnabled;
+  final int initialTab;
+
+  const _SquadAndRadioSheet({
+    required this.controller,
+    required this.walkieTalkie,
+    required this.fitnessEnabled,
+    this.initialTab = 0,
+  });
+
+  @override
+  State<_SquadAndRadioSheet> createState() => _SquadAndRadioSheetState();
+}
+
+class _SquadAndRadioSheetState extends State<_SquadAndRadioSheet> {
+  final TextEditingController _textCtrl = TextEditingController();
+  late int _tabIndex;
+  bool _holdingPtt = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabIndex = widget.initialTab;
+  }
+
+  @override
+  void dispose() {
+    _textCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sendText(String text) async {
+    final cleaned = text.trim();
+    if (cleaned.isEmpty) return;
+    _textCtrl.clear();
+    await widget.controller.sendRadioMessage(text: cleaned);
+  }
+
+  Future<void> _startHold() async {
+    if (_holdingPtt) return;
+    final ok = await widget.walkieTalkie.startRecording();
+    if (!ok) return;
+    HapticFeedback.mediumImpact();
+    if (mounted) setState(() => _holdingPtt = true);
+  }
+
+  Future<void> _stopHold() async {
+    if (!_holdingPtt) return;
+    if (mounted) setState(() => _holdingPtt = false);
+    final res = await widget.walkieTalkie.stopAndEncode();
+    if (res == null) return;
+    HapticFeedback.lightImpact();
+    await widget.controller.sendRadioMessage(
+      audioBase64: res.base64,
+      durationMs: res.durationMs,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final state = widget.controller.state;
+        if (state == null) return const SizedBox.shrink();
+        final self = state.self;
+        final canTransmit =
+            self.role == PlayerRole.hunter || self.role == PlayerRole.runner;
+        final isHunter = self.role == PlayerRole.hunter;
+        final teamColor =
+            isHunter ? ShadowTheme.signalRed : ShadowTheme.runnerAccent;
+
+        final isImposter = state.config.mode == GameMode.imposter;
+        final hunters = state.players
+            .where((p) => !isImposter && p.role == PlayerRole.hunter)
+            .toList();
+        final runners = state.players
+            .where((p) => !isImposter && p.role == PlayerRole.runner)
+            .toList();
+        final spectators = state.players
+            .where((p) => !isImposter && p.role == PlayerRole.spectator)
+            .toList();
+
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            18,
+            16,
+            18,
+            16 + MediaQuery.of(context).viewInsets.bottom,
+          ),
+          child: SizedBox(
+            height: MediaQuery.of(context).size.height * 0.62,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Segmented Radio | Squads toggle
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: ShadowTheme.surfaceElevated,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _SheetTabButton(
+                          label: 'Walkie-Talkie',
+                          icon: Icons.sensors_rounded,
+                          selected: _tabIndex == 0,
+                          onTap: () => setState(() => _tabIndex = 0),
+                        ),
+                      ),
+                      Expanded(
+                        child: _SheetTabButton(
+                          label: widget.fitnessEnabled
+                              ? 'Squads & Health'
+                              : 'Squads',
+                          icon: Icons.group_rounded,
+                          selected: _tabIndex == 1,
+                          onTap: () => setState(() => _tabIndex = 1),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                if (_tabIndex == 0) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: teamColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: teamColor.withValues(alpha: 0.5)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.lock_rounded, size: 14, color: teamColor),
+                        const SizedBox(width: 6),
+                        Text(
+                          canTransmit
+                              ? '${isHunter ? "HUNTER" : "RUNNER"} CHANNEL · TEAM ONLY'
+                              : 'SPECTATOR · RADIO DISABLED',
+                          style: ShadowTheme.badgeFont(
+                            size: 11,
+                            color: teamColor,
+                            letterSpacing: 1.0,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Expanded(
+                    child: widget.controller.radioMessages.isEmpty
+                        ? Center(
+                            child: Text(
+                              canTransmit
+                                  ? 'Hold Mic to talk to your ${isHunter ? "Hunter" : "Runner"} squad.'
+                                  : 'Spectators cannot access team radio.',
+                              textAlign: TextAlign.center,
+                              style: ShadowTheme.bodyFont(size: 13),
+                            ),
+                          )
+                        : ListView.builder(
+                            itemCount: widget.controller.radioMessages.length,
+                            itemBuilder: (_, i) {
+                              final msg = widget.controller.radioMessages[i];
+                              final isMe = msg.senderId == self.id;
+                              return Container(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: isMe
+                                      ? teamColor.withValues(alpha: 0.16)
+                                      : ShadowTheme.surfaceElevated,
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            isMe ? 'You' : msg.senderNickname,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: teamColor,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            msg.hasAudio
+                                                ? 'Voice message (${((msg.durationMs ?? 1000) / 1000).ceil()}s)'
+                                                : (msg.text ?? ''),
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (msg.hasAudio)
+                                      IconButton(
+                                        icon: Icon(
+                                          Icons.play_circle_fill_rounded,
+                                          color: teamColor,
+                                          size: 32,
+                                        ),
+                                        onPressed: () => widget.walkieTalkie
+                                            .playBase64(msg.audioBase64!),
+                                      ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                  if (canTransmit) ...[
+                    const SizedBox(height: 6),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final quick in const [
+                            'Spotted!',
+                            'Moving',
+                            'Need backup',
+                            'All clear',
+                          ])
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ActionChip(
+                                label: Text(quick),
+                                backgroundColor: ShadowTheme.surfaceElevated,
+                                labelStyle: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                onPressed: () => _sendText(quick),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Listener(
+                          onPointerDown: (_) => _startHold(),
+                          onPointerUp: (_) => _stopHold(),
+                          onPointerCancel: (_) => _stopHold(),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 120),
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: _holdingPtt
+                                  ? ShadowTheme.signalRed
+                                  : ShadowTheme.surfaceElevated,
+                              border: Border.all(color: teamColor, width: 1.8),
+                            ),
+                            child: Icon(
+                              Icons.mic_rounded,
+                              color: _holdingPtt ? Colors.white : teamColor,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: _textCtrl,
+                            textInputAction: TextInputAction.send,
+                            onSubmitted: _sendText,
+                            decoration: const InputDecoration(
+                              hintText: 'Message squad…',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton.filled(
+                          style: IconButton.styleFrom(
+                            backgroundColor: teamColor,
+                            foregroundColor: Colors.white,
+                          ),
+                          icon: const Icon(Icons.send_rounded),
+                          onPressed: () => _sendText(_textCtrl.text),
+                        ),
+                      ],
+                    ),
+                  ],
+                ] else ...[
+                  Expanded(
+                    child: ListView(
+                      children: [
+                        if (isImposter)
+                          _SquadGroupSection(
+                            title: 'PLAYERS',
+                            color: Colors.white,
+                            players: state.players,
+                            selfId: self.id,
+                            hideRoles: true,
+                            fitnessEnabled: widget.fitnessEnabled,
+                          )
+                        else ...[
+                          _SquadGroupSection(
+                            title: 'HUNTER SQUAD (${hunters.length})',
+                            color: ShadowTheme.signalRed,
+                            players: hunters,
+                            selfId: self.id,
+                            fitnessEnabled: widget.fitnessEnabled,
+                          ),
+                          const SizedBox(height: 12),
+                          _SquadGroupSection(
+                            title: 'RUNNER SQUAD (${runners.length})',
+                            color: ShadowTheme.runnerAccent,
+                            players: runners,
+                            selfId: self.id,
+                            fitnessEnabled: widget.fitnessEnabled,
+                          ),
+                          if (spectators.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            _SquadGroupSection(
+                              title: 'CAUGHT (${spectators.length})',
+                              color: ShadowTheme.textSecondary,
+                              players: spectators,
+                              selfId: self.id,
+                              fitnessEnabled: widget.fitnessEnabled,
+                            ),
+                          ],
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SheetTabButton extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _SheetTabButton({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? ShadowTheme.signalRed : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 16,
+              color: selected ? Colors.white : ShadowTheme.textSecondary,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 13,
+                color: selected ? Colors.white : ShadowTheme.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SquadGroupSection extends StatelessWidget {
+  final String title;
+  final Color color;
+  final List<PlayerView> players;
+  final String selfId;
+  final bool hideRoles;
+  final bool fitnessEnabled;
+
+  const _SquadGroupSection({
+    required this.title,
+    required this.color,
+    required this.players,
+    required this.selfId,
+    this.hideRoles = false,
+    required this.fitnessEnabled,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: ShadowTheme.badgeFont(
+            size: 11,
+            letterSpacing: 1.3,
+            color: color,
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (players.isEmpty)
+          Text(
+            'None',
+            style: ShadowTheme.bodyFont(size: 12.5),
+          )
+        else
+          for (final p in players)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: ShadowTheme.surfaceElevated,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: p.id == selfId
+                      ? color.withValues(alpha: 0.6)
+                      : ShadowTheme.border,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        p.id == selfId ? '${p.nickname} (You)' : p.nickname,
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      Text(
+                        hideRoles && p.id != selfId
+                            ? 'HIDDEN'
+                            : p.role.name.toUpperCase(),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w900,
+                          color: color,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (fitnessEnabled) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '${(p.healthDetails.distanceMeters / 1000).toStringAsFixed(2)} km',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: ShadowTheme.fitnessLime,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          '${p.healthDetails.paceKmh.toStringAsFixed(1)} km/h',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: ShadowTheme.textSecondary,
+                          ),
+                        ),
+                        Text(
+                          '${p.healthDetails.calories.round()} kcal',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: ShadowTheme.warningAmber,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          '${p.healthDetails.staminaPercent}%',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+      ],
+    );
+  }
+}
+
+class _DevPasscodeDialog extends StatefulWidget {
+  const _DevPasscodeDialog();
+
+  @override
+  State<_DevPasscodeDialog> createState() => _DevPasscodeDialogState();
+}
+
+class _DevPasscodeDialogState extends State<_DevPasscodeDialog> {
+  final TextEditingController _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: ShadowTheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: ShadowTheme.border),
+      ),
+      title: const Text('Access'),
+      content: TextField(
+        controller: _ctrl,
+        obscureText: true,
+        keyboardType: TextInputType.number,
+        maxLength: 6,
+        textAlign: TextAlign.center,
+        style: ShadowTheme.monoFont(size: 22, letterSpacing: 6),
+        decoration: const InputDecoration(
+          hintText: '••••',
+          counterText: '',
+        ),
+        onSubmitted: (v) => Navigator.of(context).pop(v),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text),
+          child: const Text('OK'),
+        ),
+      ],
+    );
+  }
+}

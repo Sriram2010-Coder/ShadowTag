@@ -1,0 +1,460 @@
+package com.shadowtag.shadowtag
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.PermissionController
+import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.DistanceRecord
+import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
+import androidx.health.connect.client.records.metadata.Metadata
+import androidx.health.connect.client.units.Energy
+import androidx.health.connect.client.units.Length
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.time.Instant
+import java.time.ZoneOffset
+
+class MainActivity : FlutterActivity() {
+    private val channelName = "com.shadowtag.app/lockscreen"
+    private val fitnessChannelName = "com.shadowtag.app/fitness"
+    private val updaterChannelName = "com.shadowtag.app/updater"
+    private val notifChannelId = "shadowtag_tag_code"
+    private val notifId = 4201
+    private val reqPostNotif = 4202
+    private val reqHealthConnect = 4203
+
+    private var pendingHcPermResult: MethodChannel.Result? = null
+    private var fitnessChannel: MethodChannel? = null
+
+    private val hcPermissions = setOf(
+        HealthPermission.getWritePermission(ExerciseSessionRecord::class),
+        HealthPermission.getWritePermission(DistanceRecord::class),
+        HealthPermission.getWritePermission(TotalCaloriesBurnedRecord::class)
+    )
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableHighRefreshRate()
+    }
+
+    private fun enableHighRefreshRate() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val d = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            }
+            d?.let { disp ->
+                val current = disp.mode
+                val best = disp.supportedModes
+                    .filter {
+                        it.physicalWidth == current.physicalWidth &&
+                            it.physicalHeight == current.physicalHeight
+                    }
+                    .maxByOrNull { it.refreshRate }
+                if (best != null) {
+                    val params = window.attributes
+                    params.preferredDisplayModeId = best.modeId
+                    params.preferredRefreshRate = best.refreshRate
+                    window.attributes = params
+                }
+            }
+        }
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        createNotificationChannel()
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "showTagNotification" -> {
+                        val title = call.argument<String>("title") ?: "ShadowTag Tag Code"
+                        val body = call.argument<String>("body") ?: ""
+                        val qrPng = call.argument<ByteArray>("qrPng")
+                        ensureNotificationPermission()
+                        showLockScreenNotification(title, body, qrPng)
+                        result.success(true)
+                    }
+                    "clearTagNotification" -> {
+                        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        nm.cancel(notifId)
+                        result.success(true)
+                    }
+                    "setShowWhenLocked" -> {
+                        val enable = call.argument<Boolean>("enable") ?: false
+                        applyShowWhenLocked(enable)
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        val fChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, fitnessChannelName)
+        fitnessChannel = fChannel
+        fChannel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "isAppInstalled" -> {
+                        val pkg = call.argument<String>("packageName") ?: ""
+                        result.success(isFitnessAppAvailable(pkg))
+                    }
+                    "openFitnessApp" -> {
+                        val pkg = call.argument<String>("packageName") ?: ""
+                        val opened = launchFitnessApp(pkg)
+                        result.success(opened)
+                    }
+                    "shareWorkout" -> {
+                        val text = call.argument<String>("text") ?: ""
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, text)
+                        }
+                        startActivity(Intent.createChooser(sendIntent, "Share ShadowTag Workout"))
+                        result.success(true)
+                    }
+                    "openUrl" -> {
+                        val url = call.argument<String>("url") ?: ""
+                        if (url.isNotEmpty()) {
+                            val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(i)
+                        }
+                        result.success(true)
+                    }
+                    "requestHealthConnectPermissions" -> {
+                        requestHcPermissions(result)
+                    }
+                    "hasHealthConnectPermissions" -> {
+                        checkHcPermissions(result)
+                    }
+                    "recordHealthConnectWorkout" -> {
+                        val startMs = (call.argument<Number>("startMs") ?: 0L).toLong()
+                        val endMs = (call.argument<Number>("endMs") ?: 0L).toLong()
+                        val distanceMeters = (call.argument<Number>("distanceMeters") ?: 0.0).toDouble()
+                        val calories = (call.argument<Number>("calories") ?: 0.0).toDouble()
+                        writeHcWorkout(startMs, endMs, distanceMeters, calories, result)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updaterChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "installApk" -> {
+                        val path = call.argument<String>("path") ?: ""
+                        if (path.isEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val file = File(path)
+                            val uri = FileProvider.getUriForFile(
+                                this,
+                                "$packageName.fileprovider",
+                                file
+                            )
+                            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            startActivity(installIntent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val uri = intent.data
+        if (uri != null && uri.scheme == "shadowtag" && uri.host == "fitbit-callback") {
+            fitnessChannel?.invokeMethod("onFitbitCallback", uri.toString())
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == reqHealthConnect) {
+            val res = pendingHcPermResult
+            pendingHcPermResult = null
+            if (res != null) {
+                checkHcPermissions(res)
+            }
+        }
+    }
+
+    private fun checkHcPermissions(result: MethodChannel.Result) {
+        if (HealthConnectClient.getSdkStatus(this) != HealthConnectClient.SDK_AVAILABLE) {
+            result.success(false)
+            return
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val client = HealthConnectClient.getOrCreate(this@MainActivity)
+                val granted = client.permissionController.getGrantedPermissions()
+                val ok = granted.containsAll(hcPermissions)
+                withContext(Dispatchers.Main) { result.success(ok) }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) { result.success(false) }
+            }
+        }
+    }
+
+    private fun requestHcPermissions(result: MethodChannel.Result) {
+        if (HealthConnectClient.getSdkStatus(this) != HealthConnectClient.SDK_AVAILABLE) {
+            result.success(false)
+            return
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val client = HealthConnectClient.getOrCreate(this@MainActivity)
+                val granted = client.permissionController.getGrantedPermissions()
+                if (granted.containsAll(hcPermissions)) {
+                    withContext(Dispatchers.Main) { result.success(true) }
+                    return@launch
+                }
+                withContext(Dispatchers.Main) {
+                    pendingHcPermResult = result
+                    val contract = PermissionController.createRequestPermissionResultContract()
+                    val intent = contract.createIntent(this@MainActivity, hcPermissions)
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, reqHealthConnect)
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) { result.success(false) }
+            }
+        }
+    }
+
+    private fun writeHcWorkout(
+        startMs: Long,
+        endMs: Long,
+        distanceMeters: Double,
+        calories: Double,
+        result: MethodChannel.Result
+    ) {
+        if (HealthConnectClient.getSdkStatus(this) != HealthConnectClient.SDK_AVAILABLE) {
+            result.success(false)
+            return
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val client = HealthConnectClient.getOrCreate(this@MainActivity)
+                val granted = client.permissionController.getGrantedPermissions()
+                if (!granted.containsAll(hcPermissions)) {
+                    withContext(Dispatchers.Main) { result.success(false) }
+                    return@launch
+                }
+                val startInstant = Instant.ofEpochMilli(startMs)
+                val endInstant = Instant.ofEpochMilli(maxOf(endMs, startMs + 1000L))
+                val offset = ZoneOffset.systemDefault().rules.getOffset(startInstant)
+                val meta = Metadata.manualEntry()
+
+                val records = mutableListOf<androidx.health.connect.client.records.Record>()
+                records.add(
+                    ExerciseSessionRecord(
+                        startTime = startInstant,
+                        startZoneOffset = offset,
+                        endTime = endInstant,
+                        endZoneOffset = offset,
+                        metadata = meta,
+                        exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_RUNNING,
+                        title = "ShadowTag Match"
+                    )
+                )
+                if (distanceMeters > 0) {
+                    records.add(
+                        DistanceRecord(
+                            startTime = startInstant,
+                            startZoneOffset = offset,
+                            endTime = endInstant,
+                            endZoneOffset = offset,
+                            metadata = meta,
+                            distance = Length.meters(distanceMeters)
+                        )
+                    )
+                }
+                if (calories > 0) {
+                    records.add(
+                        TotalCaloriesBurnedRecord(
+                            startTime = startInstant,
+                            startZoneOffset = offset,
+                            endTime = endInstant,
+                            endZoneOffset = offset,
+                            metadata = meta,
+                            energy = Energy.kilocalories(calories)
+                        )
+                    )
+                }
+                client.insertRecords(records)
+                withContext(Dispatchers.Main) { result.success(true) }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) { result.success(false) }
+            }
+        }
+    }
+
+    private fun isFitnessAppAvailable(pkg: String): Boolean {
+        if (pkg == "com.google.android.apps.healthdata" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val hcIntent = Intent("android.health.connect.action.HEALTH_HOME_SETTINGS")
+            if (hcIntent.resolveActivity(packageManager) != null) return true
+        }
+        return try {
+            packageManager.getPackageInfo(pkg, 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun launchFitnessApp(pkg: String): Boolean {
+        if (pkg == "com.google.android.apps.healthdata" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val hcIntent = Intent("android.health.connect.action.HEALTH_HOME_SETTINGS").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (hcIntent.resolveActivity(packageManager) != null) {
+                startActivity(hcIntent)
+                return true
+            }
+        }
+        val launch = packageManager.getLaunchIntentForPackage(pkg)
+        if (launch != null) {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launch)
+            return true
+        }
+        val store = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://play.google.com/store/apps/details?id=$pkg")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(store)
+        return true
+    }
+
+    private fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    reqPostNotif
+                )
+            }
+        }
+    }
+
+    private fun applyShowWhenLocked(enable: Boolean) {
+        runOnUiThread {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(enable)
+                setTurnScreenOn(enable)
+            } else {
+                @Suppress("DEPRECATION")
+                if (enable) {
+                    window.addFlags(
+                        WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                            WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                    )
+                } else {
+                    window.clearFlags(
+                        WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                            WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                    )
+                }
+            }
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                notifChannelId,
+                "Runner Tag Code",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Shows your Runner Tag Code and QR on the lock screen during active matches."
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+            }
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun showLockScreenNotification(title: String, body: String, qrPng: ByteArray?) {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            this,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = NotificationCompat.Builder(this, notifChannelId)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(pi)
+
+        if (qrPng != null && qrPng.isNotEmpty()) {
+            val bmp = BitmapFactory.decodeByteArray(qrPng, 0, qrPng.size)
+            if (bmp != null) {
+                builder.setLargeIcon(bmp)
+                builder.setStyle(
+                    NotificationCompat.BigPictureStyle()
+                        .bigPicture(bmp)
+                        .setBigContentTitle(title)
+                        .setSummaryText(body)
+                )
+            } else {
+                builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            }
+        } else {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        }
+
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(notifId, builder.build())
+    }
+}

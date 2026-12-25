@@ -1,0 +1,148 @@
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'auth_service.dart';
+
+class AgentStats {
+  final int matchesPlayed;
+  final int wins;
+  final int bestSurvivalSeconds;
+  final double totalDistanceMeters;
+  final double totalCalories;
+
+  const AgentStats({
+    this.matchesPlayed = 0,
+    this.wins = 0,
+    this.bestSurvivalSeconds = 0,
+    this.totalDistanceMeters = 0,
+    this.totalCalories = 0,
+  });
+}
+
+class StatsService {
+  static const _kMatches = 'shadowtag_stats_matches';
+  static const _kWins = 'shadowtag_stats_wins';
+  static const _kBestSurvival = 'shadowtag_stats_best_survival';
+  static const _kTotalDistance = 'shadowtag_stats_distance_m';
+  static const _kTotalCalories = 'shadowtag_stats_calories';
+  static const _kFitnessUnlocked = 'shadowtag_fitness_unlocked';
+  static const _kFitnessEnabled = 'shadowtag_fitness_enabled';
+  static const _kHapticsEnabled = 'shadowtag_haptics_enabled';
+  static const _kSatelliteMap = 'shadowtag_satellite_map';
+
+  static Future<AgentStats> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    return AgentStats(
+      matchesPlayed: prefs.getInt(_kMatches) ?? 0,
+      wins: prefs.getInt(_kWins) ?? 0,
+      bestSurvivalSeconds: prefs.getInt(_kBestSurvival) ?? 0,
+      totalDistanceMeters: prefs.getDouble(_kTotalDistance) ?? 0,
+      totalCalories: prefs.getDouble(_kTotalCalories) ?? 0,
+    );
+  }
+
+  static Future<void> recordMatch({
+    required bool won,
+    required int survivalSeconds,
+    double distanceMeters = 0,
+    double calories = 0,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final currentMatches = prefs.getInt(_kMatches) ?? 0;
+    final currentWins = prefs.getInt(_kWins) ?? 0;
+    final currentBest = prefs.getInt(_kBestSurvival) ?? 0;
+    final currentDist = prefs.getDouble(_kTotalDistance) ?? 0;
+    final currentCal = prefs.getDouble(_kTotalCalories) ?? 0;
+
+    await prefs.setInt(_kMatches, currentMatches + 1);
+    if (won) {
+      await prefs.setInt(_kWins, currentWins + 1);
+    }
+    if (survivalSeconds > currentBest) {
+      await prefs.setInt(_kBestSurvival, survivalSeconds);
+    }
+    await prefs.setDouble(_kTotalDistance, currentDist + distanceMeters);
+    await prefs.setDouble(_kTotalCalories, currentCal + calories);
+    // Best-effort background sync if signed in
+    await AuthService.syncNow();
+  }
+
+  static Future<void> applyRemoteStats(Map<String, dynamic> remote) async {
+    final prefs = await SharedPreferences.getInstance();
+    final curMatches = prefs.getInt(_kMatches) ?? 0;
+    final curWins = prefs.getInt(_kWins) ?? 0;
+    final curBest = prefs.getInt(_kBestSurvival) ?? 0;
+    final curDist = prefs.getDouble(_kTotalDistance) ?? 0;
+    final curCal = prefs.getDouble(_kTotalCalories) ?? 0;
+    final curUnlocked = prefs.getBool(_kFitnessUnlocked) ?? false;
+
+    final rMatches = (remote['matchesPlayed'] as num?)?.toInt() ?? 0;
+    final rWins = (remote['wins'] as num?)?.toInt() ?? 0;
+    final rBest = (remote['bestSurvivalSeconds'] as num?)?.toInt() ?? 0;
+    final rDist = (remote['totalDistanceMeters'] as num?)?.toDouble() ?? 0;
+    final rCal = (remote['totalCalories'] as num?)?.toDouble() ?? 0;
+    final rUnlocked = remote['fitnessUnlocked'] as bool? ?? false;
+    final rEnabled = remote['fitnessEnabled'] as bool?;
+
+    await prefs.setInt(_kMatches, rMatches > curMatches ? rMatches : curMatches);
+    await prefs.setInt(_kWins, rWins > curWins ? rWins : curWins);
+    await prefs.setInt(_kBestSurvival, rBest > curBest ? rBest : curBest);
+    await prefs.setDouble(_kTotalDistance, rDist > curDist ? rDist : curDist);
+    await prefs.setDouble(_kTotalCalories, rCal > curCal ? rCal : curCal);
+    if (rUnlocked || curUnlocked) {
+      await prefs.setBool(_kFitnessUnlocked, true);
+    }
+    if (rEnabled != null && (rUnlocked || curUnlocked)) {
+      await prefs.setBool(_kFitnessEnabled, rEnabled);
+    }
+  }
+
+  static Future<void> resetStats() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kMatches);
+    await prefs.remove(_kWins);
+    await prefs.remove(_kBestSurvival);
+    await prefs.remove(_kTotalDistance);
+    await prefs.remove(_kTotalCalories);
+  }
+
+  static Future<bool> isFitnessUnlocked() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_kFitnessUnlocked) ?? false;
+  }
+
+  static Future<void> unlockFitness() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kFitnessUnlocked, true);
+    await prefs.setBool(_kFitnessEnabled, true);
+  }
+
+  static Future<bool> isFitnessEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_kFitnessEnabled) ?? false;
+  }
+
+  static Future<void> setFitnessEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kFitnessEnabled, enabled);
+  }
+
+  static Future<bool> isHapticsEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_kHapticsEnabled) ?? true;
+  }
+
+  static Future<void> setHapticsEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kHapticsEnabled, enabled);
+  }
+
+  static Future<bool> isSatelliteMap() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_kSatelliteMap) ?? false;
+  }
+
+  static Future<void> setSatelliteMap(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kSatelliteMap, enabled);
+  }
+}

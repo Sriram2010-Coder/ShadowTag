@@ -1,0 +1,243 @@
+import 'package:flutter/material.dart';
+
+import '../config.dart';
+import '../services/update_service.dart';
+import '../theme/shadow_theme.dart';
+
+Future<void> showUpdateNotificationSheet(
+  BuildContext context,
+  AppReleaseInfo release,
+) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => _UpdateNotificationSheet(release: release),
+  );
+}
+
+class _UpdateNotificationSheet extends StatefulWidget {
+  final AppReleaseInfo release;
+
+  const _UpdateNotificationSheet({required this.release});
+
+  @override
+  State<_UpdateNotificationSheet> createState() =>
+      _UpdateNotificationSheetState();
+}
+
+class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet> {
+  bool _downloading = false;
+  double _progress = 0;
+  String? _error;
+
+  Future<void> _startUpdate() async {
+    setState(() {
+      _downloading = true;
+      _progress = 0;
+      _error = null;
+    });
+    final ok = await UpdateService.downloadAndInstall(
+      widget.release,
+      onProgress: (p) {
+        if (mounted) setState(() => _progress = p);
+      },
+    );
+    if (!mounted) return;
+    if (ok) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() {
+        _downloading = false;
+        _error = 'Download failed. Try opening GitHub Releases.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sizeMb = widget.release.apkSizeBytes != null
+        ? ' · ${(widget.release.apkSizeBytes! / (1024 * 1024)).toStringAsFixed(1)} MB'
+        : '';
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+      decoration: BoxDecoration(
+        color: ShadowTheme.surface,
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: ShadowTheme.signalRed.withValues(alpha: 0.45),
+          width: 1.4,
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Signal Red hero header matching ShadowTag brand cards
+            Container(
+              padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
+              decoration: const BoxDecoration(
+                color: ShadowTheme.signalRed,
+              ),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: CustomPaint(
+                      painter: RadarRingPainter(
+                        color: Colors.white.withValues(alpha: 0.35),
+                      ),
+                    ),
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.25),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          'NEW DROP · $appVersionLabel → ${widget.release.versionTag}$sizeMb',
+                          style: ShadowTheme.badgeFont(
+                            size: 10.5,
+                            letterSpacing: 1.1,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        widget.release.title,
+                        style: ShadowTheme.heroFont(
+                          size: 26,
+                          color: Colors.white,
+                          height: 1.05,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    "WHAT'S NEW",
+                    style: ShadowTheme.badgeFont(
+                      size: 10.5,
+                      letterSpacing: 1.3,
+                      color: ShadowTheme.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 160),
+                    child: SingleChildScrollView(
+                      child: Text(
+                        widget.release.notes,
+                        style: ShadowTheme.bodyFont(
+                          size: 13.5,
+                          color: ShadowTheme.textPrimary,
+                          height: 1.45,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_downloading) ...[
+                    const SizedBox(height: 16),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: _progress > 0 ? _progress : null,
+                        minHeight: 7,
+                        backgroundColor: ShadowTheme.surfaceElevated,
+                        valueColor: const AlwaysStoppedAnimation<Color>(
+                          ShadowTheme.signalRed,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _progress > 0
+                          ? 'Downloading… ${(_progress * 100).round()}%'
+                          : 'Connecting…',
+                      textAlign: TextAlign.center,
+                      style: ShadowTheme.monoFont(
+                        size: 12,
+                        color: ShadowTheme.textSecondary,
+                      ),
+                    ),
+                  ],
+                  if (_error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _error!,
+                      style: ShadowTheme.bodyFont(
+                        size: 12.5,
+                        color: ShadowTheme.signalRed,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: _downloading
+                              ? null
+                              : () => Navigator.of(context).pop(),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: ShadowTheme.textSecondary,
+                            side: const BorderSide(color: ShadowTheme.border),
+                            padding: const EdgeInsets.symmetric(vertical: 15),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                          child: const Text('Later'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 2,
+                        child: ElevatedButton.icon(
+                          onPressed: _downloading ? null : _startUpdate,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: ShadowTheme.signalRed,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 15),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.system_update_rounded,
+                            size: 18,
+                          ),
+                          label: Text(
+                            _downloading ? 'Updating…' : 'Update Now',
+                            style: ShadowTheme.buttonFont(size: 15),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

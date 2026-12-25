@@ -1,0 +1,31 @@
+name: shadowtag
+description: ShadowTag — Real-world GPS Hide & Seek with zero accounts or login screens.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  geolocator: ^13.0.2
+  vibration: ^3.1.3
+  web_socket_channel: ^3.0.1
+  shared_preferences: ^2.3.3
+  google_fonts: ^6.2.1
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^7.5.1
+  record: ^7.2.0
+  audioplayers: ^6.8.1
+  crypto: ^3.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

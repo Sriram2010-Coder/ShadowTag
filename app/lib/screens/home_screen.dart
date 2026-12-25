@@ -1,0 +1,1160 @@
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../config.dart';
+import '../models/game_models.dart';
+import '../services/auth_service.dart';
+import '../services/game_engine.dart';
+import '../services/stats_service.dart';
+import '../services/update_service.dart';
+import '../theme/shadow_theme.dart';
+import '../widgets/animated_mode_card.dart';
+import '../widgets/update_sheet.dart';
+import 'auth_sheet.dart';
+import 'how_it_works_sheet.dart';
+import 'lobby_screen.dart';
+import 'settings_screen.dart';
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  static const _prefNickname = 'shadowtag_nickname';
+  static const _prefPlayerId = 'shadowtag_player_id';
+
+  final _nicknameController = TextEditingController(text: 'Shadow');
+
+  String _playerId = '';
+  AgentStats _stats = const AgentStats();
+  AuthAccount? _account;
+  bool _fitnessEnabled = false;
+  int _tab = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPrefsAndStats();
+    _checkForAppUpdate();
+  }
+
+  Future<void> _checkForAppUpdate() async {
+    final release = await UpdateService.checkForUpdate();
+    if (release != null && mounted) {
+      await showUpdateNotificationSheet(context, release);
+    }
+  }
+
+  Future<void> _loadPrefsAndStats() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedName = prefs.getString(_prefNickname);
+    var savedId = prefs.getString(_prefPlayerId);
+    if (savedId == null || savedId.isEmpty) {
+      savedId = _generateRandomId();
+      await prefs.setString(_prefPlayerId, savedId);
+    }
+    final stats = await StatsService.load();
+    final fitness = await StatsService.isFitnessEnabled();
+    final account = await AuthService.loadSession();
+    if (!mounted) return;
+    setState(() {
+      _playerId = savedId!;
+      _stats = stats;
+      _fitnessEnabled = fitness;
+      _account = account;
+      if (savedName != null && savedName.isNotEmpty) {
+        _nicknameController.text = savedName;
+      }
+    });
+  }
+
+  Future<void> _saveNickname() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefNickname, _nicknameController.text.trim());
+  }
+
+  String _generateRandomId() {
+    const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    final rng = Random.secure();
+    return List.generate(12, (_) => chars[rng.nextInt(chars.length)]).join();
+  }
+
+  String _generatePairNumber() {
+    final rng = Random.secure();
+    return (100000 + rng.nextInt(900000)).toString();
+  }
+
+  String get _effectiveNickname {
+    final text = _nicknameController.text.trim();
+    return text.isEmpty ? 'Shadow' : text;
+  }
+
+  String get _effectivePlayerId {
+    if (_playerId.isNotEmpty) return _playerId;
+    _playerId = _generateRandomId();
+    return _playerId;
+  }
+
+  String get _rankTitle {
+    if (_stats.wins >= 15) return 'Apex';
+    if (_stats.wins >= 6) return 'Phantom';
+    if (_stats.matchesPlayed >= 3) return 'Tracker';
+    return 'Rookie';
+  }
+
+  Future<void> _hostGame({
+    GameMode mode = GameMode.classic,
+    bool lockRandomMode = false,
+  }) async {
+    HapticFeedback.lightImpact();
+    await _saveNickname();
+    final pairNumber = _generatePairNumber();
+    final controller = WorkerGameController(
+      workerBaseUrl: defaultWorkerWsUrl,
+      roomCode: pairNumber,
+      playerId: _effectivePlayerId,
+      nickname: _effectiveNickname,
+      initialRole: PlayerRole.hunter,
+    );
+    controller.updateConfig(
+      MatchConfig(mode: mode, isRandomMode: lockRandomMode),
+    );
+    _openLobby(controller, lockRandomMode: lockRandomMode);
+  }
+
+  Future<void> _showJoinSheet() async {
+    HapticFeedback.selectionClick();
+    final code = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: ShadowTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => const _JoinCodeSheet(),
+    );
+    if (code == null || !RegExp(r'^\d{6}$').hasMatch(code)) return;
+    await _saveNickname();
+    final controller = WorkerGameController(
+      workerBaseUrl: defaultWorkerWsUrl,
+      roomCode: code,
+      playerId: _effectivePlayerId,
+      nickname: _effectiveNickname,
+      initialRole: PlayerRole.runner,
+    );
+    _openLobby(controller);
+  }
+
+  Future<void> _hostRandomMode() async {
+    HapticFeedback.mediumImpact();
+    const pool = GameMode.values;
+    final picked = pool[Random.secure().nextInt(pool.length)];
+    await _hostGame(mode: picked, lockRandomMode: true);
+  }
+
+  Future<void> _startSolo({GameMode mode = GameMode.classic}) async {
+    HapticFeedback.lightImpact();
+    await _saveNickname();
+    final controller = SoloBotGameController(
+      playerId: _effectivePlayerId,
+      nickname: _effectiveNickname,
+    );
+    await controller.updateConfig(
+      MatchConfig(
+        mode: mode,
+        headStartSeconds: 15,
+        pingIntervalSeconds: 20,
+        zoneShrinkIntervalSeconds: 30,
+        zoneShrinkAmountMeters: 60,
+      ),
+    );
+    await controller.setRole(_effectivePlayerId, PlayerRole.runner);
+    _openLobby(controller);
+  }
+
+  Future<void> _editNicknameDialog() async {
+    HapticFeedback.selectionClick();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _CallsignDialog(initialName: _effectiveNickname),
+    );
+    if (result != null && result.isNotEmpty) {
+      setState(() => _nicknameController.text = result);
+      await _saveNickname();
+    }
+  }
+
+  Future<void> _openLobby(
+    GameSessionController controller, {
+    bool lockRandomMode = false,
+  }) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => LobbyScreen(
+          controller: controller,
+          lockRandomMode: lockRandomMode,
+        ),
+      ),
+    );
+    await _loadPrefsAndStats();
+  }
+
+  Future<void> _openAuthSheet() async {
+    HapticFeedback.selectionClick();
+    final signedIn = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: ShadowTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => AuthSheet(initialNickname: _effectiveNickname),
+    );
+    if (signedIn == true) {
+      await _loadPrefsAndStats();
+    }
+  }
+
+  Future<void> _openSettings() async {
+    HapticFeedback.selectionClick();
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+    );
+    await _loadPrefsAndStats();
+  }
+
+  String _formatBest(int seconds) {
+    if (seconds <= 0) return '-';
+    final m = (seconds ~/ 60).toString().padLeft(2, '0');
+    final s = (seconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  @override
+  void dispose() {
+    _nicknameController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isPlay = _tab == 0;
+    return Scaffold(
+      backgroundColor: isPlay ? ShadowTheme.signalRed : ShadowTheme.bg,
+      body: Stack(
+        children: [
+          IndexedStack(
+            index: _tab,
+            children: [
+              _buildPlayTab(),
+              _buildYouTab(),
+            ],
+          ),
+
+          // Minimal 2-Tab Floating Bottom Pill Dock (Play | You)
+          Positioned(
+            left: 56,
+            right: 56,
+            bottom: 14,
+            child: SafeArea(
+              child: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: const Color(0xF014100F),
+                  borderRadius: BorderRadius.circular(36),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.08),
+                  ),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x88000000),
+                      blurRadius: 24,
+                      offset: Offset(0, 10),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    _DockItem(
+                      icon: Icons.map_outlined,
+                      label: 'Play',
+                      selected: _tab == 0,
+                      onTap: () => setState(() => _tab = 0),
+                    ),
+                    _DockItem(
+                      icon: Icons.person_outline_rounded,
+                      label: 'You',
+                      initial: _effectiveNickname[0].toUpperCase(),
+                      selected: _tab == 1,
+                      onTap: () => setState(() => _tab = 1),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Tab 0: Signal-Red Play Home (Scram-inspired) ──
+  Widget _buildPlayTab() {
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 110),
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.radar_rounded, color: Colors.white, size: 22),
+              const SizedBox(width: 6),
+              Text(
+                'SHADOWTAG',
+                style: ShadowTheme.brandFont(size: 18, letterSpacing: 1.8),
+              ),
+              const Spacer(),
+              if (_fitnessEnabled)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.25),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(
+                        Icons.directions_run_rounded,
+                        size: 14,
+                        color: ShadowTheme.fitnessLime,
+                      ),
+                      SizedBox(width: 4),
+                      Text(
+                        'FIT',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                          color: ShadowTheme.fitnessLime,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Text(
+            'Hi,\n$_effectiveNickname.',
+            style: ShadowTheme.heroFont(
+              size: 46,
+              color: Colors.white,
+              height: 0.96,
+              letterSpacing: -1.6,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Host a game or grab a 6-digit\ncode from a friend.',
+            style: ShadowTheme.bodyFont(
+              size: 16,
+              weight: FontWeight.w600,
+              color: Colors.white.withValues(alpha: 0.92),
+              height: 1.3,
+            ),
+          ),
+          const SizedBox(height: 22),
+
+          // Primary White Host + Side Solo buttons
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: ElevatedButton(
+                  onPressed: () => _hostGame(),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFF6F4F2),
+                    foregroundColor: const Color(0xFF141110),
+                    padding: const EdgeInsets.symmetric(vertical: 17),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                  ),
+                  child: const Text(
+                    'Host a game',
+                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: ElevatedButton.icon(
+                  onPressed: () => _startSolo(),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.24),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 17),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                  ),
+                  icon: const Icon(Icons.smart_toy_outlined, size: 18),
+                  label: const Text(
+                    'Demo',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ElevatedButton(
+            onPressed: _showJoinSheet,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.white.withValues(alpha: 0.22),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 17),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+            ),
+            child: const Text(
+              'Join with a code',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+            ),
+          ),
+          const SizedBox(height: 28),
+
+          Text(
+            'Game modes',
+            style: ShadowTheme.heroFont(
+              size: 22,
+              color: Colors.white,
+              letterSpacing: -0.5,
+            ),
+          ),
+          const SizedBox(height: 14),
+          GridView.count(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            crossAxisCount: 2,
+            mainAxisSpacing: 12,
+            crossAxisSpacing: 12,
+            childAspectRatio: 0.92,
+            children: [
+              AnimatedModeCard(
+                mode: GameMode.classic,
+                badge: 'POPULAR',
+                colors: const [Color(0xFF4A2545), Color(0xFF1D101B)],
+                icon: Icons.directions_run_rounded,
+                onTap: () => _hostGame(mode: GameMode.classic),
+              ),
+              AnimatedModeCard(
+                mode: GameMode.outbreak,
+                badge: 'NEW',
+                colors: const [Color(0xFF7A1C1C), Color(0xFF210909)],
+                icon: Icons.coronavirus_outlined,
+                onTap: () => _hostGame(mode: GameMode.outbreak),
+              ),
+              AnimatedModeCard(
+                mode: GameMode.imposter,
+                badge: 'STEALTH',
+                colors: const [Color(0xFF3E2E5E), Color(0xFF141022)],
+                icon: Icons.visibility_off_rounded,
+                onTap: () => _hostGame(mode: GameMode.imposter),
+              ),
+              AnimatedModeCard(
+                mode: GameMode.mrx,
+                badge: 'REVERSE',
+                colors: const [Color(0xFF0E4D45), Color(0xFF061E1B)],
+                icon: Icons.radar_rounded,
+                onTap: () => _hostGame(mode: GameMode.mrx),
+              ),
+              AnimatedModeCard(
+                mode: GameMode.curfew,
+                badge: 'SHIFTING',
+                colors: const [Color(0xFF6B3F00), Color(0xFF211303)],
+                icon: Icons.blur_circular_rounded,
+                onTap: () => _hostGame(mode: GameMode.curfew),
+              ),
+              _RandomModeCard(onTap: _hostRandomMode),
+            ],
+          ),
+          const SizedBox(height: 20),
+
+          // Scram-style utility rows
+          _RedUtilityTile(
+            icon: Icons.help_outline_rounded,
+            label: 'How it works',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const HowItWorksScreen(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          _RedUtilityTile(
+            icon: Icons.play_circle_outline_rounded,
+            label: 'Try a demo round',
+            onTap: () => _startSolo(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Tab 1: You (Profile, Account Sync, Stats Grid) ──
+  Widget _buildYouTab() {
+    final winRate = _stats.matchesPlayed > 0
+        ? '${((_stats.wins / _stats.matchesPlayed) * 100).round()}%'
+        : '-';
+
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 110),
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'You.',
+                style: ShadowTheme.heroFont(size: 32, letterSpacing: -1.0),
+              ),
+              IconButton(
+                onPressed: _openSettings,
+                icon: const Icon(Icons.settings_outlined),
+                style: IconButton.styleFrom(
+                  backgroundColor: ShadowTheme.surfaceElevated,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // Account / Cross-device Sync Card
+          TacticalPanel(
+            padding: const EdgeInsets.all(16),
+            child: _account == null
+                ? Row(
+                    children: [
+                      const Icon(
+                        Icons.sync_rounded,
+                        color: ShadowTheme.signalRed,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Sync across devices',
+                              style: TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                            Text(
+                              'Sign in with email',
+                              style: ShadowTheme.bodyFont(size: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      ElevatedButton(
+                        onPressed: _openAuthSheet,
+                        style: ElevatedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                        ),
+                        child: const Text('Sign in'),
+                      ),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      const Icon(
+                        Icons.verified_user_outlined,
+                        color: ShadowTheme.runnerAccent,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _account!.email,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                            Text(
+                              'Synced',
+                              style: ShadowTheme.badgeFont(
+                                size: 10,
+                                color: ShadowTheme.runnerAccent,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Sync now',
+                        icon: const Icon(Icons.refresh_rounded),
+                        onPressed: () async {
+                          final ok = await AuthService.syncNow();
+                          await _loadPrefsAndStats();
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                ok ? 'Synced!' : 'Sync failed (offline)',
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      TextButton(
+                        onPressed: () async {
+                          await AuthService.logout();
+                          await _loadPrefsAndStats();
+                        },
+                        child: const Text(
+                          'Sign out',
+                          style: TextStyle(
+                            color: ShadowTheme.signalRed,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+          const SizedBox(height: 14),
+
+          // Profile + 2×3 hairline stats grid
+          TacticalPanel(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    GestureDetector(
+                      onTap: _editNicknameDialog,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _effectiveNickname,
+                            style: const TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                          Text(
+                            _rankTitle.toUpperCase(),
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1.4,
+                              color: ShadowTheme.signalRed,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: _editNicknameDialog,
+                      child: CircleAvatar(
+                        radius: 28,
+                        backgroundColor: ShadowTheme.surfaceElevated,
+                        child: Text(
+                          _effectiveNickname[0].toUpperCase(),
+                          style: const TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                const Divider(color: ShadowTheme.border, height: 1),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _GridCell('${_stats.matchesPlayed}', 'ROUNDS'),
+                    ),
+                    Container(width: 1, height: 64, color: ShadowTheme.border),
+                    Expanded(child: _GridCell('${_stats.wins}', 'WON')),
+                  ],
+                ),
+                const Divider(color: ShadowTheme.border, height: 1),
+                Row(
+                  children: [
+                    Expanded(child: _GridCell(winRate, 'WIN RATE')),
+                    Container(width: 1, height: 64, color: ShadowTheme.border),
+                    Expanded(
+                      child: _GridCell(
+                        _formatBest(_stats.bestSurvivalSeconds),
+                        'BEST ESCAPE',
+                      ),
+                    ),
+                  ],
+                ),
+                const Divider(color: ShadowTheme.border, height: 1),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _GridCell(
+                        _fitnessEnabled
+                            ? '${(_stats.totalDistanceMeters / 1000).toStringAsFixed(1)}k'
+                            : '-',
+                        'DISTANCE',
+                      ),
+                    ),
+                    Container(width: 1, height: 64, color: ShadowTheme.border),
+                    Expanded(
+                      child: _GridCell(
+                        _fitnessEnabled
+                            ? '${_stats.totalCalories.round()}'
+                            : '-',
+                        'CALORIES',
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+
+          // Red Radar CTA Card ("Go on. Tag.")
+          InkWell(
+            onTap: () => _startSolo(),
+            borderRadius: BorderRadius.circular(24),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: Container(
+                height: 150,
+                color: ShadowTheme.signalRed,
+                child: const Stack(
+                  children: [
+                    Positioned.fill(
+                      child: CustomPaint(painter: RadarRingPainter()),
+                    ),
+                    Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            'YOUR STATS LIVE HERE',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 1.4,
+                              color: Colors.white70,
+                            ),
+                          ),
+                          SizedBox(height: 4),
+                          Text(
+                            'Go on.\nTag.',
+                            style: TextStyle(
+                              fontSize: 34,
+                              fontWeight: FontWeight.w900,
+                              height: 0.98,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DockItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final String? initial;
+  final VoidCallback onTap;
+
+  const _DockItem({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    this.initial,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? ShadowTheme.signalRed : ShadowTheme.textSecondary;
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(
+            color: selected
+                ? ShadowTheme.signalRedSoft
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(28),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (initial != null)
+                CircleAvatar(
+                  radius: 10,
+                  backgroundColor:
+                      selected ? ShadowTheme.signalRed : ShadowTheme.borderBright,
+                  child: Text(
+                    initial!,
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                    ),
+                  ),
+                )
+              else
+                Icon(icon, size: 20, color: color),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RedUtilityTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _RedUtilityTile({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: Colors.white, size: 22),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+            const Icon(Icons.chevron_right_rounded, color: Colors.white70),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GridCell extends StatelessWidget {
+  final String value;
+  final String label;
+
+  const _GridCell(this.value, this.label);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            value,
+            style: ShadowTheme.monoFont(size: 21),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: ShadowTheme.badgeFont(
+              size: 10,
+              color: ShadowTheme.textSecondary,
+              letterSpacing: 1,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RandomModeCard extends StatefulWidget {
+  final VoidCallback onTap;
+
+  const _RandomModeCard({required this.onTap});
+
+  @override
+  State<_RandomModeCard> createState() => _RandomModeCardState();
+}
+
+class _RandomModeCardState extends State<_RandomModeCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _spin;
+  bool _pressed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _spin = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 3600),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _spin.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      child: AnimatedScale(
+        scale: _pressed ? 0.95 : 1.0,
+        duration: const Duration(milliseconds: 120),
+        child: Container(
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF1F2430), Color(0xFF0E1016)],
+            ),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.16),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      'SURPRISE',
+                      style: ShadowTheme.badgeFont(size: 9),
+                    ),
+                  ),
+                  RotationTransition(
+                    turns: _spin,
+                    child: const Icon(
+                      Icons.casino_outlined,
+                      color: Colors.white70,
+                      size: 22,
+                    ),
+                  ),
+                ],
+              ),
+              const Spacer(),
+              Text(
+                'Random',
+                style: ShadowTheme.modeTitleFont(size: 21),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                'Picks a mode for you.',
+                style: ShadowTheme.bodyFont(
+                  size: 11.5,
+                  color: Colors.white70,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _JoinCodeSheet extends StatefulWidget {
+  const _JoinCodeSheet();
+
+  @override
+  State<_JoinCodeSheet> createState() => _JoinCodeSheetState();
+}
+
+class _JoinCodeSheetState extends State<_JoinCodeSheet> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        22,
+        22,
+        22,
+        22 + MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Join with a code',
+            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _ctrl,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            maxLength: 6,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 8,
+            ),
+            decoration: const InputDecoration(
+              hintText: '000000',
+              counterText: '',
+            ),
+          ),
+          const SizedBox(height: 14),
+          ElevatedButton(
+            onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
+            child: const Text('Join lobby'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CallsignDialog extends StatefulWidget {
+  final String initialName;
+
+  const _CallsignDialog({required this.initialName});
+
+  @override
+  State<_CallsignDialog> createState() => _CallsignDialogState();
+}
+
+class _CallsignDialogState extends State<_CallsignDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: ShadowTheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: ShadowTheme.border),
+      ),
+      title: const Text('Name'),
+      content: TextField(
+        controller: _controller,
+        maxLength: 20,
+        autofocus: true,
+        decoration: const InputDecoration(
+          hintText: 'Enter name',
+          counterText: '',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
