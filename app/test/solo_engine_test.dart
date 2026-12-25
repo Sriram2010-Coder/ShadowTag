@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadowtag/config.dart';
+import 'package:shadowtag/services/game_engine.dart';
 import 'package:shadowtag/services/geo_math.dart';
 import 'package:shadowtag/services/update_service.dart';
 
@@ -38,6 +39,20 @@ void main() {
       expect(UpdateService.isNewerVersion('v1.1.0', 'v1.0.9'), isTrue);
       expect(UpdateService.isNewerVersion('v1.0.0', 'v1.0.0'), isFalse);
       expect(UpdateService.isNewerVersion('v0.9.9', 'v1.0.0'), isFalse);
+    });
+
+    test('enqueueCoalesced keeps latest location while preserving actions', () {
+      final queue = <Map<String, dynamic>>[];
+      WorkerGameController.enqueueCoalesced(queue, {'type': 'location_update', 'lat': 1, 'lng': 1});
+      WorkerGameController.enqueueCoalesced(queue, {'type': 'use_item', 'item': 'ghost_cloak'});
+      WorkerGameController.enqueueCoalesced(queue, {'type': 'location_update', 'lat': 2, 'lng': 2});
+      WorkerGameController.enqueueCoalesced(queue, {'type': 'tag_by_code', 'tagCode': '123456'});
+
+      expect(queue.length, 3);
+      expect(queue.where((m) => m['type'] == 'location_update').length, 1);
+      expect(queue.firstWhere((m) => m['type'] == 'location_update')['lat'], 2);
+      expect(queue.any((m) => m['type'] == 'use_item'), isTrue);
+      expect(queue.any((m) => m['type'] == 'tag_by_code'), isTrue);
     });
   });
 }

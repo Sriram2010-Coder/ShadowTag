@@ -30,8 +30,8 @@ class WalkieTalkieService {
       await _recorder.start(
         const RecordConfig(
           encoder: AudioEncoder.aacLc,
-          bitRate: 24000,
-          sampleRate: 16000,
+          bitRate: 12000,
+          sampleRate: 12000,
           numChannels: 1,
         ),
         path: path,

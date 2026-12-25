@@ -134,6 +134,10 @@ export interface ClientRoomView {
 
 export type ClientMessage =
   | {
+      type: 'ping';
+      ts?: number;
+    }
+  | {
       type: 'join';
       playerId: string;
       nickname: string;

@@ -445,10 +445,12 @@ class AuthService {
     String? token,
     Map<String, dynamic>? body,
   }) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       final uri = Uri.parse('$workerHttpBaseUrl$path');
-      final req = await client.openUrl(method, uri);
+      final req = await client
+          .openUrl(method, uri)
+          .timeout(const Duration(seconds: 10));
       req.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
       if (token != null && token.isNotEmpty) {
         req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
@@ -456,8 +458,11 @@ class AuthService {
       if (body != null) {
         req.write(jsonEncode(body));
       }
-      final resp = await req.close();
-      final text = await resp.transform(utf8.decoder).join();
+      final resp = await req.close().timeout(const Duration(seconds: 10));
+      final text = await resp
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 10));
       final map = text.isNotEmpty
           ? jsonDecode(text) as Map<String, dynamic>
           : <String, dynamic>{};

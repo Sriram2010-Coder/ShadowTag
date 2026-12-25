@@ -63,14 +63,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<bool> _hasInternet() async {
-    try {
-      final host = Uri.parse(workerHttpBaseUrl).host;
-      final res = await InternetAddress.lookup(host)
-          .timeout(const Duration(milliseconds: 1600));
-      return res.isNotEmpty && res.first.rawAddress.isNotEmpty;
-    } catch (_) {
-      return false;
+    final host = Uri.parse(workerHttpBaseUrl).host;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final res = await InternetAddress.lookup(host)
+            .timeout(const Duration(milliseconds: 4500));
+        if (res.isNotEmpty && res.first.rawAddress.isNotEmpty) {
+          return true;
+        }
+      } catch (_) {
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+        }
+      }
     }
+    return false;
   }
 
   Future<bool> _checkConnectivity({bool showSpinner = false}) async {

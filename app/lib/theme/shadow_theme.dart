@@ -250,6 +250,9 @@ Widget buildDarkOsmTileLayer({bool satellite = false}) {
       urlTemplate:
           'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
       userAgentPackageName: 'com.shadowtag.app',
+      panBuffer: 0,
+      keepBuffer: 2,
+      maxNativeZoom: 18,
       evictErrorTileStrategy: EvictErrorTileStrategy.notVisible,
       errorTileCallback: (_, __, ___) {},
     );
@@ -264,6 +267,9 @@ Widget buildDarkOsmTileLayer({bool satellite = false}) {
     child: TileLayer(
       urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
       userAgentPackageName: 'com.shadowtag.app',
+      panBuffer: 0,
+      keepBuffer: 2,
+      maxNativeZoom: 18,
       evictErrorTileStrategy: EvictErrorTileStrategy.notVisible,
       errorTileCallback: (_, __, ___) {},
     ),

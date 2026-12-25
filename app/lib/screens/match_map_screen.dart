@@ -43,6 +43,8 @@ class _MatchMapScreenState extends State<MatchMapScreen>
   bool _radioHoldTriggered = false;
   LatLng? _localGps;
   LatLng? _lastTrackPoint;
+  LatLng? _lastSentPoint;
+  int _lastSentLocationMs = 0;
   double _distanceMeters = 0;
   double _currentSpeedMps = 0;
   bool _fitnessEnabled = false;
@@ -266,11 +268,31 @@ class _MatchMapScreenState extends State<MatchMapScreen>
           _localGps = next;
           _recordMovement(pos.latitude, pos.longitude, speedMps: pos.speed);
         });
-        widget.controller.sendLocation(
-          pos.latitude,
-          pos.longitude,
-          health: _currentHealth(),
-        );
+        // Low-network adaptive throttle: update UI locally every 3m, but send
+        // over the network at most every 3.5s or >=10m moved (15s keep-alive).
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        final elapsedMs = nowMs - _lastSentLocationMs;
+        final movedM = _lastSentPoint == null
+            ? 999.0
+            : Geolocator.distanceBetween(
+                _lastSentPoint!.latitude,
+                _lastSentPoint!.longitude,
+                pos.latitude,
+                pos.longitude,
+              );
+        final shouldSend = _lastSentPoint == null ||
+            (movedM >= 10.0 && elapsedMs >= 2000) ||
+            elapsedMs >= 3500 && movedM >= 3.0 ||
+            elapsedMs >= 15000;
+        if (shouldSend) {
+          _lastSentPoint = next;
+          _lastSentLocationMs = nowMs;
+          widget.controller.sendLocation(
+            pos.latitude,
+            pos.longitude,
+            health: _currentHealth(),
+          );
+        }
       });
     } catch (_) {
       // Fallback for simulators/indoor devices.
@@ -1212,6 +1234,43 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w900,
                                   letterSpacing: 0.9,
+                                  color: ShadowTheme.warningAmber,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else if (widget.controller.isLowNetwork)
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xDC1A1514),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: ShadowTheme.warningAmber
+                                  .withValues(alpha: 0.65),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(
+                                Icons.signal_cellular_alt_1_bar_rounded,
+                                size: 14,
+                                color: ShadowTheme.warningAmber,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'LOW SIGNAL · ${widget.controller.lastLatencyMs}ms',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.7,
                                   color: ShadowTheme.warningAmber,
                                 ),
                               ),

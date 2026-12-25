@@ -77,6 +77,16 @@ export class GameRoom {
       return;
     }
 
+    // Ultra-lightweight keepalive heartbeat (zero storage/broadcast cost).
+    if (parsed.type === 'ping') {
+      try {
+        ws.send(JSON.stringify({ type: 'pong', ts: parsed.ts ?? Date.now() }));
+      } catch {
+        // Ignore closed socket.
+      }
+      return;
+    }
+
     const state = await this.ensureState();
     const attachment = ws.deserializeAttachment() as PlayerAttachment | null;
     const now = Date.now();
