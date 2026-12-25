@@ -195,251 +195,216 @@ class _CinematicModePainter extends CustomPainter {
 
     switch (mode) {
       case GameMode.classic:
-        _paintClassicTrail(canvas, size, a);
+        _paintClassicSonar(canvas, size, a);
         break;
       case GameMode.outbreak:
-        _paintInfectionGrid(canvas, size, a);
+        _paintOutbreakSwarm(canvas, size, a);
         break;
       case GameMode.imposter:
-        _paintImposterGlitch(canvas, size, a);
+        _paintImposterWaveform(canvas, size, a);
         break;
       case GameMode.mrx:
-        _paintMrxCrosshair(canvas, size, a);
+        _paintMrxRadarSweep(canvas, size, a);
         break;
       case GameMode.curfew:
-        _paintCurfewPerimeter(canvas, size, a);
+        _paintCurfewCollapse(canvas, size, a);
         break;
     }
   }
 
-  /// Classic: Weaving runner light trail chased by a sweeping flashlight cone.
-  void _paintClassicTrail(Canvas canvas, Size size, double a) {
-    final trailPaint = Paint()
+  /// Classic: Twin GPS sonar rings + diagonal sprint vector ribbons.
+  void _paintClassicSonar(Canvas canvas, Size size, double a) {
+    final center = Offset(size.width * 0.72, size.height * 0.42);
+    for (var i = 0; i < 3; i++) {
+      final phase = (t + i / 3.0) % 1.0;
+      canvas.drawCircle(
+        center,
+        10 + phase * 54,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0
+          ..color = Colors.white.withValues(alpha: (1 - phase) * 0.38),
+      );
+    }
+
+    // Diagonal sprint ribbons
+    final ribbonPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6
+      ..strokeWidth = 2.4
       ..strokeCap = StrokeCap.round;
-
-    final path = Path();
-    for (var i = 0; i <= 18; i++) {
-      final p = i / 18.0;
-      final x = size.width * (0.18 + p * 0.72);
-      final y = size.height * (0.42 + math.sin(p * 4.5 - a) * 0.14);
-      if (i == 0) {
-        path.moveTo(x, y);
-      } else {
-        path.lineTo(x, y);
-      }
+    for (var lane = 0; lane < 3; lane++) {
+      final shift = ((t * 1.4 + lane * 0.33) % 1.0);
+      final x0 = size.width * (0.12 + shift * 0.65);
+      final y0 = size.height * (0.64 - lane * 0.14 - shift * 0.18);
+      ribbonPaint.color =
+          Colors.white.withValues(alpha: math.sin(shift * math.pi) * 0.34);
+      canvas.drawLine(
+        Offset(x0, y0),
+        Offset(x0 + 26, y0 - 12),
+        ribbonPaint,
+      );
     }
-    trailPaint.color = Colors.white.withValues(alpha: 0.22);
-    canvas.drawPath(path, trailPaint);
 
-    // Moving runner spark at end of wave
-    final headX = size.width * (0.28 + ((t * 1.1) % 0.62));
-    final headY = size.height *
-        (0.42 + math.sin(((t * 1.1) % 0.62) * 5.0 - a) * 0.14);
-
-    // Flashlight beam behind runner
-    final cone = Path()
-      ..moveTo(headX - 42, headY + 12)
-      ..lineTo(headX + 12, headY - 22)
-      ..lineTo(headX + 12, headY + 26)
-      ..close();
-    canvas.drawPath(
-      cone,
-      Paint()
-        ..color = Colors.white.withValues(alpha: 0.14),
-    );
-    canvas.drawCircle(
-      Offset(headX, headY),
-      5.5,
-      Paint()..color = Colors.white,
-    );
-    canvas.drawCircle(
-      Offset(headX, headY),
-      12,
-      Paint()..color = Colors.white.withValues(alpha: 0.18),
-    );
+    canvas.drawCircle(center, 5.5, Paint()..color = Colors.white);
   }
 
-  /// Infection: Diamond hazard matrix lighting up in crimson waves.
-  void _paintInfectionGrid(Canvas canvas, Size size, double a) {
-    const cols = 5;
-    const rows = 4;
-    final origin = Offset(size.width * 0.78, size.height * 0.36);
+  /// Outbreak: Central bio-core pulsing contagion links to orbiting swarm nodes.
+  void _paintOutbreakSwarm(Canvas canvas, Size size, double a) {
+    final core = Offset(size.width * 0.68, size.height * 0.44);
+    final linkPaint = Paint()
+      ..color = const Color(0xFFFF453A).withValues(alpha: 0.28)
+      ..strokeWidth = 1.6;
 
-    for (var r = 0; r < rows; r++) {
-      for (var c = 0; c < cols; c++) {
-        final pt = Offset(
-          size.width * (0.25 + c * 0.18),
-          size.height * (0.18 + r * 0.22),
-        );
-        final dist = (pt - origin).distance / 120.0;
-        final wave = math.sin(a * 1.6 - dist * 5.0);
-        final intensity = ((wave + 1) / 2).clamp(0.0, 1.0);
-        final s = 5.0 + intensity * 6.0;
+    for (var i = 0; i < 6; i++) {
+      final theta = a + (i * math.pi * 2) / 6;
+      final radius = 26.0 + math.sin(a * 2 + i) * 10.0;
+      final node = core + Offset(math.cos(theta), math.sin(theta)) * radius;
+      canvas.drawLine(core, node, linkPaint);
+      canvas.drawCircle(
+        node,
+        4.2 + math.sin(a * 2 + i) * 1.4,
+        Paint()..color = const Color(0xFFFF6961).withValues(alpha: 0.85),
+      );
+    }
 
-        final diamond = Path()
-          ..moveTo(pt.dx, pt.dy - s)
-          ..lineTo(pt.dx + s, pt.dy)
-          ..lineTo(pt.dx, pt.dy + s)
-          ..lineTo(pt.dx - s, pt.dy)
-          ..close();
+    final pulse = (t * 1.5) % 1.0;
+    canvas.drawCircle(
+      core,
+      10 + pulse * 42,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..color = const Color(0xFFFF3B30).withValues(alpha: (1 - pulse) * 0.5),
+    );
+    canvas.drawCircle(core, 7, Paint()..color = const Color(0xFFFF453A));
+  }
 
-        canvas.drawPath(
-          diamond,
-          Paint()
-            ..color = const Color(0xFFFF3B30)
-                .withValues(alpha: 0.08 + intensity * 0.32),
-        );
+  /// Imposter: Dual stealth oscilloscope waves + drifting phantom '?' nodes.
+  void _paintImposterWaveform(Canvas canvas, Size size, double a) {
+    for (var waveIdx = 0; waveIdx < 2; waveIdx++) {
+      final path = Path();
+      final freq = waveIdx == 0 ? 3.2 : 5.0;
+      final amp = waveIdx == 0 ? 0.12 : 0.07;
+      for (var i = 0; i <= 28; i++) {
+        final p = i / 28.0;
+        final x = size.width * p;
+        final y = size.height *
+            (0.45 +
+                math.sin(p * math.pi * freq + a * (waveIdx == 0 ? 1 : -1.5)) *
+                    amp);
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
       }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = waveIdx == 0 ? 2.4 : 1.6
+          ..color = const Color(0xFFC4B5FD)
+              .withValues(alpha: waveIdx == 0 ? 0.42 : 0.24),
+      );
+    }
+
+    for (var i = 0; i < 3; i++) {
+      final phase = (0.5 + 0.5 * math.sin(a + i * 2.1));
+      final pt = Offset(
+        size.width * (0.28 + i * 0.24),
+        size.height * (0.28 + (i % 2) * 0.22 - phase * 0.06),
+      );
+      canvas.drawCircle(
+        pt,
+        3.5 + phase * 2.5,
+        Paint()..color = Colors.white.withValues(alpha: 0.2 + phase * 0.4),
+      );
     }
   }
 
-  /// Imposter: Horizontal stealth scanline glitch + fading '?' phantoms.
-  void _paintImposterGlitch(Canvas canvas, Size size, double a) {
-    // Sweeping horizontal scanline
-    final scanY = size.height * ((t * 1.3) % 1.0);
-    canvas.drawRect(
-      Rect.fromLTWH(0, scanY, size.width, 16),
+  /// Mr. X: 360° rotating emerald radar sweep illuminating target blips.
+  void _paintMrxRadarSweep(Canvas canvas, Size size, double a) {
+    final c = Offset(size.width * 0.68, size.height * 0.44);
+    const maxR = 52.0;
+
+    final ringPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..color = ShadowTheme.runnerAccent.withValues(alpha: 0.22);
+    canvas.drawCircle(c, maxR * 0.45, ringPaint);
+    canvas.drawCircle(c, maxR * 0.75, ringPaint);
+    canvas.drawCircle(c, maxR, ringPaint);
+
+    // Sweeping radar cone
+    final sweepRect = Rect.fromCircle(center: c, radius: maxR);
+    canvas.drawArc(
+      sweepRect,
+      a,
+      0.85,
+      true,
       Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
+        ..shader = SweepGradient(
+          startAngle: 0,
+          endAngle: 0.85,
           colors: [
-            Colors.transparent,
-            const Color(0xFFC4B5FD).withValues(alpha: 0.18),
-            Colors.transparent,
+            ShadowTheme.runnerAccent.withValues(alpha: 0.0),
+            ShadowTheme.runnerAccent.withValues(alpha: 0.34),
           ],
-        ).createShader(Rect.fromLTWH(0, scanY, size.width, 16)),
+          transform: GradientRotation(a),
+        ).createShader(sweepRect),
     );
 
-    // Floating phantom '?' marks
-    final spots = [
-      Offset(size.width * 0.56, size.height * 0.26),
-      Offset(size.width * 0.78, size.height * 0.44),
-      Offset(size.width * 0.38, size.height * 0.54),
+    // Blips that flare when the sweep passes
+    final blips = [
+      Offset(c.dx + 22, c.dy - 18),
+      Offset(c.dx - 28, c.dy + 14),
+      Offset(c.dx + 8, c.dy + 28),
     ];
-    for (var i = 0; i < spots.length; i++) {
-      final pulse = (0.5 + 0.5 * math.sin(a + i * 2.2));
-      final tp = TextPainter(
-        text: TextSpan(
-          text: '?',
-          style: ShadowTheme.brandFont(
-            size: 20 + pulse * 6,
-            color: Colors.white.withValues(alpha: 0.1 + pulse * 0.22),
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, spots[i] + Offset(0, -pulse * 6));
-    }
-  }
-
-  /// Mr. X: Tactical crosshair grid + locked target brackets tracking a blip.
-  void _paintMrxCrosshair(Canvas canvas, Size size, double a) {
-    final c = Offset(
-      size.width * (0.64 + math.sin(a) * 0.14),
-      size.height * (0.42 + math.cos(a * 0.5) * 0.10),
-    );
-
-    // Subtle crosshair lines across card
-    final linePaint = Paint()
-      ..color = ShadowTheme.runnerAccent.withValues(alpha: 0.16)
-      ..strokeWidth = 1.2;
-    canvas.drawLine(Offset(c.dx, 0), Offset(c.dx, size.height), linePaint);
-    canvas.drawLine(Offset(0, c.dy), Offset(size.width, c.dy), linePaint);
-
-    // Animated target lock brackets
-    final b = 18.0 + math.sin(a * 2) * 3.0;
-    const arm = 8.0;
-    final bPaint = Paint()
-      ..color = ShadowTheme.runnerAccent.withValues(alpha: 0.7)
-      ..strokeWidth = 2.0
-      ..style = PaintingStyle.stroke;
-
-    // Top-left
-    canvas.drawPath(
-      Path()
-        ..moveTo(c.dx - b, c.dy - b + arm)
-        ..lineTo(c.dx - b, c.dy - b)
-        ..lineTo(c.dx - b + arm, c.dy - b),
-      bPaint,
-    );
-    // Top-right
-    canvas.drawPath(
-      Path()
-        ..moveTo(c.dx + b - arm, c.dy - b)
-        ..lineTo(c.dx + b, c.dy - b)
-        ..lineTo(c.dx + b, c.dy - b + arm),
-      bPaint,
-    );
-    // Bottom-left
-    canvas.drawPath(
-      Path()
-        ..moveTo(c.dx - b, c.dy + b - arm)
-        ..lineTo(c.dx - b, c.dy + b)
-        ..lineTo(c.dx - b + arm, c.dy + b),
-      bPaint,
-    );
-    // Bottom-right
-    canvas.drawPath(
-      Path()
-        ..moveTo(c.dx + b - arm, c.dy + b)
-        ..lineTo(c.dx + b, c.dy + b)
-        ..lineTo(c.dx + b, c.dy + b - arm),
-      bPaint,
-    );
-
-    canvas.drawCircle(c, 4.5, Paint()..color = ShadowTheme.runnerAccent);
-  }
-
-  /// Curfew: Rotating dashed amber safe-zone rings shifting smoothly.
-  void _paintCurfewPerimeter(Canvas canvas, Size size, double a) {
-    final c = Offset(
-      size.width * (0.76 + math.sin(a) * 0.08),
-      size.height * 0.50,
-    );
-
-    canvas.save();
-    canvas.translate(c.dx, c.dy);
-    canvas.rotate(a);
-    final dashPaint = Paint()
-      ..color = ShadowTheme.warningAmber.withValues(alpha: 0.48)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6;
-    const count = 16;
-    for (var i = 0; i < count; i += 2) {
-      canvas.drawArc(
-        Rect.fromCircle(center: Offset.zero, radius: 42),
-        (i * 2 * math.pi) / count,
-        (math.pi * 2) / (count * 1.5),
-        false,
-        dashPaint,
+    for (final b in blips) {
+      final angleToBlip = math.atan2(b.dy - c.dy, b.dx - c.dx);
+      final diff = ((a + 0.85 - angleToBlip) % (2 * math.pi));
+      final glow = diff < 1.2 ? (1.0 - diff / 1.2) : 0.15;
+      canvas.drawCircle(
+        b,
+        3.5 + glow * 2.5,
+        Paint()..color = ShadowTheme.runnerAccent.withValues(alpha: glow),
       );
     }
-    canvas.restore();
+    canvas.drawCircle(c, 4, Paint()..color = ShadowTheme.runnerAccent);
+  }
 
-    canvas.save();
-    canvas.translate(c.dx, c.dy);
-    canvas.rotate(-a * 1.5);
-    final innerPaint = Paint()
-      ..color = ShadowTheme.warningAmber.withValues(alpha: 0.30)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0;
-    for (var i = 0; i < 10; i += 2) {
-      canvas.drawArc(
-        Rect.fromCircle(center: Offset.zero, radius: 26),
-        (i * 2 * math.pi) / 10,
-        (math.pi * 2) / 15,
-        false,
-        innerPaint,
+  /// Curfew: Collapsing amber hexagonal perimeter breathing smoothly.
+  void _paintCurfewCollapse(Canvas canvas, Size size, double a) {
+    final c = Offset(size.width * 0.70, size.height * 0.46);
+    final shrink = 0.62 + 0.38 * (0.5 + 0.5 * math.cos(a));
+
+    for (var layer = 0; layer < 2; layer++) {
+      final r = (layer == 0 ? 48.0 : 30.0) * (layer == 0 ? shrink : 1.0);
+      final rot = a * (layer == 0 ? 0.5 : -0.8);
+      final hex = Path();
+      for (var i = 0; i < 6; i++) {
+        final theta = rot + (i * math.pi * 2) / 6;
+        final pt = c + Offset(math.cos(theta), math.sin(theta)) * r;
+        if (i == 0) {
+          hex.moveTo(pt.dx, pt.dy);
+        } else {
+          hex.lineTo(pt.dx, pt.dy);
+        }
+      }
+      hex.close();
+      canvas.drawPath(
+        hex,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = layer == 0 ? 2.4 : 1.6
+          ..color = ShadowTheme.warningAmber
+              .withValues(alpha: layer == 0 ? 0.55 : 0.30),
       );
     }
-    canvas.restore();
 
     canvas.drawCircle(
       c,
-      6 + math.sin(a * 2) * 2,
+      5.5 + shrink * 2.5,
       Paint()..color = ShadowTheme.warningAmber,
     );
   }
