@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../config.dart';
@@ -26,10 +28,27 @@ class _UpdateNotificationSheet extends StatefulWidget {
       _UpdateNotificationSheetState();
 }
 
-class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet> {
+class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseCtrl;
   bool _downloading = false;
   double _progress = 0;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _pulseCtrl.dispose();
+    super.dispose();
+  }
 
   Future<void> _startUpdate() async {
     setState(() {
@@ -95,22 +114,92 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.25),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          'NEW DROP · $appVersionLabel → ${widget.release.versionTag}$sizeMb',
-                          style: ShadowTheme.badgeFont(
-                            size: 10.5,
-                            letterSpacing: 1.1,
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.25),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                RepaintBoundary(
+                                  child: AnimatedBuilder(
+                                    animation: _pulseCtrl,
+                                    builder: (_, __) {
+                                      final bob = math.sin(
+                                              _pulseCtrl.value * 2 * math.pi) *
+                                          2.2;
+                                      return Transform.translate(
+                                        offset: Offset(0, bob),
+                                        child: const Icon(
+                                          Icons.arrow_downward_rounded,
+                                          size: 12,
+                                          color: ShadowTheme.fitnessLime,
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  'NEW DROP · $appVersionLabel → ${widget.release.versionTag}$sizeMb',
+                                  style: ShadowTheme.badgeFont(
+                                    size: 10.5,
+                                    letterSpacing: 1.1,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
+                          const Spacer(),
+                          RepaintBoundary(
+                            child: AnimatedBuilder(
+                              animation: _pulseCtrl,
+                              builder: (_, __) {
+                                final t = _pulseCtrl.value;
+                                return SizedBox(
+                                  width: 24,
+                                  height: 24,
+                                  child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      Transform.scale(
+                                        scale: 0.7 + t * 0.9,
+                                        child: Container(
+                                          width: 18,
+                                          height: 18,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: Colors.white.withValues(
+                                                alpha: (1 - t) * 0.65,
+                                              ),
+                                              width: 1.5,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      Container(
+                                        width: 7,
+                                        height: 7,
+                                        decoration: const BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 12),
                       Text(
