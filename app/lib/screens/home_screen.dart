@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -108,12 +109,43 @@ class _HomeScreenState extends State<HomeScreen> {
     return 'Rookie';
   }
 
+  Future<bool> _hasInternet() async {
+    try {
+      final result = await InternetAddress.lookup(
+        'shadowtag-worker.sriramlekha378.workers.dev',
+      ).timeout(const Duration(milliseconds: 1400));
+      return result.isNotEmpty && result.first.rawAddress.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _hostGame({
     GameMode mode = GameMode.classic,
     bool lockRandomMode = false,
   }) async {
     HapticFeedback.lightImpact();
     await _saveNickname();
+    final online = await _hasInternet();
+    if (!online) {
+      final offlineCtrl = SoloBotGameController(
+        playerId: _effectivePlayerId,
+        nickname: _effectiveNickname,
+      );
+      await offlineCtrl.updateConfig(
+        MatchConfig(
+          mode: mode,
+          isRandomMode: lockRandomMode,
+          headStartSeconds: 15,
+          pingIntervalSeconds: 20,
+          zoneShrinkIntervalSeconds: 30,
+          zoneShrinkAmountMeters: 60,
+        ),
+      );
+      if (!mounted) return;
+      _openLobby(offlineCtrl, lockRandomMode: lockRandomMode);
+      return;
+    }
     final pairNumber = _generatePairNumber();
     final controller = WorkerGameController(
       workerBaseUrl: defaultWorkerWsUrl,

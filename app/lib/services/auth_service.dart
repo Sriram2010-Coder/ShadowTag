@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config.dart';
@@ -39,6 +41,70 @@ class AuthService {
   static const _kEmail = 'shadowtag_auth_email';
   static const _kUserId = 'shadowtag_auth_user_id';
   static const _kNickname = 'shadowtag_nickname';
+  static const _kLocalAccounts = 'shadowtag_local_accounts_v1';
+  static const _recoveryAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+  static String _randomHex(int bytesLen) {
+    final r = Random.secure();
+    final bytes = List<int>.generate(bytesLen, (_) => r.nextInt(256));
+    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  static String _generateRecoveryCode() {
+    final r = Random.secure();
+    final chars = List<String>.generate(
+      8,
+      (_) => _recoveryAlphabet[r.nextInt(_recoveryAlphabet.length)],
+    ).join();
+    return '${chars.substring(0, 4)}-${chars.substring(4, 8)}';
+  }
+
+  static String _normalizeCode(String raw) =>
+      raw.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+
+  static String _hashSecret(String secret, String salt) {
+    return sha256.convert(utf8.encode('$salt::$secret')).toString();
+  }
+
+  static Future<Map<String, dynamic>> _loadLocalAccounts() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_kLocalAccounts);
+    if (raw == null || raw.isEmpty) return <String, dynamic>{};
+    try {
+      return jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return <String, dynamic>{};
+    }
+  }
+
+  static Future<void> _saveLocalAccounts(Map<String, dynamic> map) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kLocalAccounts, jsonEncode(map));
+  }
+
+  static Future<void> _cacheLocalCredentials({
+    required String id,
+    required String email,
+    required String nickname,
+    required String password,
+    String? recoveryCode,
+  }) async {
+    final accounts = await _loadLocalAccounts();
+    final key = email.trim().toLowerCase();
+    final salt = _randomHex(16);
+    final rec = recoveryCode ?? _generateRecoveryCode();
+    final recSalt = _randomHex(16);
+    accounts[key] = {
+      'id': id,
+      'email': key,
+      'nickname': nickname.trim().isEmpty ? 'Shadow' : nickname.trim(),
+      'passSalt': salt,
+      'passHash': _hashSecret(password, salt),
+      'recSalt': recSalt,
+      'recHash': _hashSecret(_normalizeCode(rec), recSalt),
+    };
+    await _saveLocalAccounts(accounts);
+  }
 
   static Future<AuthAccount?> loadSession() async {
     final prefs = await SharedPreferences.getInstance();
@@ -75,21 +141,112 @@ class AuthService {
     required String password,
     required String nickname,
   }) async {
-    return _authPost('/auth/signup', {
-      'email': email.trim(),
+    final cleanEmail = email.trim().toLowerCase();
+    final cleanNick = nickname.trim().isEmpty ? 'Shadow' : nickname.trim();
+    if (!cleanEmail.contains('@')) {
+      return const AuthResult(ok: false, error: 'Enter a valid email address.');
+    }
+    if (password.length < 6) {
+      return const AuthResult(
+        ok: false,
+        error: 'Password must be at least 6 characters.',
+      );
+    }
+
+    final online = await _authPost('/auth/signup', {
+      'email': cleanEmail,
       'password': password,
-      'nickname': nickname.trim(),
+      'nickname': cleanNick,
     });
+    if (online.ok && online.account != null) {
+      await _cacheLocalCredentials(
+        id: online.account!.id,
+        email: cleanEmail,
+        nickname: cleanNick,
+        password: password,
+        recoveryCode: online.recoveryCode,
+      );
+      return online;
+    }
+    if (online.error != 'Connection error') {
+      return online;
+    }
+
+    // Offline local account creation
+    final accounts = await _loadLocalAccounts();
+    if (accounts.containsKey(cleanEmail)) {
+      return const AuthResult(
+        ok: false,
+        error: 'Email already exists on this device.',
+      );
+    }
+    final id = 'local_${_randomHex(8)}';
+    final recoveryCode = _generateRecoveryCode();
+    await _cacheLocalCredentials(
+      id: id,
+      email: cleanEmail,
+      nickname: cleanNick,
+      password: password,
+      recoveryCode: recoveryCode,
+    );
+    final token = 'offline_${_randomHex(16)}';
+    await _saveSession(
+      token,
+      {'id': id, 'email': cleanEmail, 'nickname': cleanNick},
+      null,
+    );
+    return AuthResult(
+      ok: true,
+      recoveryCode: recoveryCode,
+      account: AuthAccount(
+        id: id,
+        email: cleanEmail,
+        nickname: cleanNick,
+        token: token,
+      ),
+    );
   }
 
   static Future<AuthResult> login({
     required String email,
     required String password,
   }) async {
-    return _authPost('/auth/login', {
-      'email': email.trim(),
+    final cleanEmail = email.trim().toLowerCase();
+    final online = await _authPost('/auth/login', {
+      'email': cleanEmail,
       'password': password,
     });
+    if (online.ok && online.account != null) {
+      await _cacheLocalCredentials(
+        id: online.account!.id,
+        email: cleanEmail,
+        nickname: online.account!.nickname,
+        password: password,
+      );
+      return online;
+    }
+    if (online.error != 'Connection error') {
+      return online;
+    }
+
+    // Offline local login
+    final accounts = await _loadLocalAccounts();
+    final entry = accounts[cleanEmail] as Map<String, dynamic>?;
+    if (entry == null) {
+      return const AuthResult(ok: false, error: 'Invalid email or password.');
+    }
+    final hash = _hashSecret(password, entry['passSalt'] as String? ?? '');
+    if (hash != entry['passHash']) {
+      return const AuthResult(ok: false, error: 'Invalid email or password.');
+    }
+    final id = entry['id'] as String;
+    final nick = entry['nickname'] as String? ?? 'Shadow';
+    final token = 'offline_${_randomHex(16)}';
+    await _saveSession(token, {'id': id, 'email': cleanEmail, 'nickname': nick}, null);
+    return AuthResult(
+      ok: true,
+      account: AuthAccount(id: id, email: cleanEmail, nickname: nick, token: token),
+    );
   }
 
   static Future<AuthResult> resetPassword({
@@ -97,31 +254,102 @@ class AuthService {
     required String recoveryCode,
     required String newPassword,
   }) async {
-    return _authPost('/auth/reset-password', {
-      'email': email.trim(),
+    final cleanEmail = email.trim().toLowerCase();
+    final normCode = _normalizeCode(recoveryCode);
+    if (normCode.length != 8) {
+      return const AuthResult(
+        ok: false,
+        error: 'Enter your 8-character recovery key (XXXX-XXXX).',
+      );
+    }
+    if (newPassword.length < 6) {
+      return const AuthResult(
+        ok: false,
+        error: 'New password must be at least 6 characters.',
+      );
+    }
+
+    final online = await _authPost('/auth/reset-password', {
+      'email': cleanEmail,
       'recoveryCode': recoveryCode.trim(),
       'newPassword': newPassword,
     });
+    if (online.ok && online.account != null) {
+      await _cacheLocalCredentials(
+        id: online.account!.id,
+        email: cleanEmail,
+        nickname: online.account!.nickname,
+        password: newPassword,
+        recoveryCode: online.recoveryCode,
+      );
+      return online;
+    }
+    if (online.error != 'Connection error') {
+      return online;
+    }
+
+    // Offline local password reset
+    final accounts = await _loadLocalAccounts();
+    final entry = accounts[cleanEmail] as Map<String, dynamic>?;
+    if (entry == null) {
+      return const AuthResult(ok: false, error: 'Invalid email or recovery key.');
+    }
+    final expected = entry['recHash'] as String? ?? '';
+    final recSalt = entry['recSalt'] as String? ?? '';
+    if (_hashSecret(normCode, recSalt) != expected) {
+      return const AuthResult(ok: false, error: 'Invalid email or recovery key.');
+    }
+    final id = entry['id'] as String;
+    final nick = entry['nickname'] as String? ?? 'Shadow';
+    final nextCode = _generateRecoveryCode();
+    await _cacheLocalCredentials(
+      id: id,
+      email: cleanEmail,
+      nickname: nick,
+      password: newPassword,
+      recoveryCode: nextCode,
+    );
+    final token = 'offline_${_randomHex(16)}';
+    await _saveSession(token, {'id': id, 'email': cleanEmail, 'nickname': nick}, null);
+    return AuthResult(
+      ok: true,
+      recoveryCode: nextCode,
+      account: AuthAccount(id: id, email: cleanEmail, nickname: nick, token: token),
+    );
   }
 
   static Future<(bool ok, String? code, String? error)>
       regenerateRecoveryCode() async {
     final session = await loadSession();
     if (session == null) return (false, null, 'Not signed in.');
-    try {
-      final res = await _sendJson(
-        'POST',
-        '/auth/recovery-code',
-        token: session.token,
-      );
-      if (res.$1 >= 200 && res.$1 < 300) {
-        final code = res.$2['recoveryCode'] as String?;
-        return (code != null && code.isNotEmpty, code, null);
-      }
-      return (false, null, res.$2['error'] as String? ?? 'Request failed');
-    } catch (_) {
-      return (false, null, 'Connection error');
+    if (!session.token.startsWith('offline_')) {
+      try {
+        final res = await _sendJson(
+          'POST',
+          '/auth/recovery-code',
+          token: session.token,
+        );
+        if (res.$1 >= 200 && res.$1 < 300) {
+          final code = res.$2['recoveryCode'] as String?;
+          return (code != null && code.isNotEmpty, code, null);
+        }
+      } catch (_) {}
     }
+
+    // Offline recovery code rotation
+    final accounts = await _loadLocalAccounts();
+    final key = session.email.trim().toLowerCase();
+    final existing = (accounts[key] as Map<String, dynamic>?) ?? <String, dynamic>{};
+    final code = _generateRecoveryCode();
+    final recSalt = _randomHex(16);
+    existing['id'] = session.id;
+    existing['email'] = key;
+    existing['nickname'] = session.nickname;
+    existing['recSalt'] = recSalt;
+    existing['recHash'] = _hashSecret(_normalizeCode(code), recSalt);
+    accounts[key] = existing;
+    await _saveLocalAccounts(accounts);
+    return (true, code, null);
   }
 
   static Future<AuthResult> _authPost(
@@ -152,18 +380,16 @@ class AuthService {
         error: res.$2['error'] as String? ?? 'Request failed',
       );
     } catch (e) {
-      return AuthResult(ok: false, error: 'Connection error');
+      return const AuthResult(ok: false, error: 'Connection error');
     }
   }
 
   static Future<void> logout() async {
     final session = await loadSession();
-    if (session != null) {
+    if (session != null && !session.token.startsWith('offline_')) {
       try {
         await _sendJson('POST', '/auth/logout', token: session.token);
-      } catch (_) {
-        // Clear local session even if offline.
-      }
+      } catch (_) {}
     }
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kToken);
@@ -171,10 +397,10 @@ class AuthService {
     await prefs.remove(_kUserId);
   }
 
-  /// Syncs local stats & nickname with the user's account and pulls merged totals.
+  /// Syncs local stats & nickname with the user's account when online; keeps local when offline.
   static Future<bool> syncNow() async {
     final session = await loadSession();
-    if (session == null) return false;
+    if (session == null || session.token.startsWith('offline_')) return true;
     try {
       final prefs = await SharedPreferences.getInstance();
       final stats = await StatsService.load();
@@ -209,10 +435,8 @@ class AuthService {
         }
         return true;
       }
-    } catch (_) {
-      // Offline fallback: stats remain saved locally.
-    }
-    return false;
+    } catch (_) {}
+    return true;
   }
 
   static Future<(int, Map<String, dynamic>)> _sendJson(
@@ -221,7 +445,7 @@ class AuthService {
     String? token,
     Map<String, dynamic>? body,
   }) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
     try {
       final uri = Uri.parse('$workerHttpBaseUrl$path');
       final req = await client.openUrl(method, uri);

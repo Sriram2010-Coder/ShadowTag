@@ -197,6 +197,52 @@ class ShadowTheme {
   }
 }
 
+/// Built-in dark tactical coordinate grid so maps stay playable 100% offline.
+class OfflineMapBackdrop extends StatelessWidget {
+  const OfflineMapBackdrop({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _OfflineGridPainter(),
+      child: const SizedBox.expand(),
+    );
+  }
+}
+
+class _OfflineGridPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = const Color(0xFF12100F),
+    );
+    final fine = Paint()
+      ..color = const Color(0x14FFFFFF)
+      ..strokeWidth = 0.8;
+    const step = 36.0;
+    for (double x = 0; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), fine);
+    }
+    for (double y = 0; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), fine);
+    }
+    final major = Paint()
+      ..color = const Color(0x22FF2E23)
+      ..strokeWidth = 1.1;
+    const mStep = 144.0;
+    for (double x = 0; x < size.width; x += mStep) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), major);
+    }
+    for (double y = 0; y < size.height; y += mStep) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), major);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 /// Free dark OpenStreetMap OR free Esri World Imagery Satellite tiles — zero API keys.
 Widget buildDarkOsmTileLayer({bool satellite = false}) {
   if (satellite) {
@@ -204,6 +250,8 @@ Widget buildDarkOsmTileLayer({bool satellite = false}) {
       urlTemplate:
           'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
       userAgentPackageName: 'com.shadowtag.app',
+      evictErrorTileStrategy: EvictErrorTileStrategy.notVisible,
+      errorTileCallback: (_, __, ___) {},
     );
   }
   return ColorFiltered(
@@ -216,6 +264,8 @@ Widget buildDarkOsmTileLayer({bool satellite = false}) {
     child: TileLayer(
       urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
       userAgentPackageName: 'com.shadowtag.app',
+      evictErrorTileStrategy: EvictErrorTileStrategy.notVisible,
+      errorTileCallback: (_, __, ___) {},
     ),
   );
 }

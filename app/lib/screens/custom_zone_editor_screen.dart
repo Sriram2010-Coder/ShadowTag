@@ -233,6 +233,7 @@ class _CustomZoneEditorScreenState extends State<CustomZoneEditorScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
+          const Positioned.fill(child: OfflineMapBackdrop()),
           Positioned.fill(
             child: Listener(
               behavior: HitTestBehavior.translucent,
@@ -243,6 +244,7 @@ class _CustomZoneEditorScreenState extends State<CustomZoneEditorScreen> {
               child: FlutterMap(
                 mapController: _mapController,
                 options: MapOptions(
+                  backgroundColor: Colors.transparent,
                   initialCenter: _circleCenter,
                   initialZoom: 15.0,
                   minZoom: 3,

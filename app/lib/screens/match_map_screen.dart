@@ -595,9 +595,11 @@ class _MatchMapScreenState extends State<MatchMapScreen>
         return Scaffold(
           body: Stack(
             children: [
+              const Positioned.fill(child: OfflineMapBackdrop()),
               FlutterMap(
                 mapController: _mapController,
                 options: MapOptions(
+                  backgroundColor: Colors.transparent,
                   initialCenter: selfLatLng,
                   initialZoom: 15.5,
                 ),

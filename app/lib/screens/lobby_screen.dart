@@ -300,10 +300,42 @@ class _LobbyScreenState extends State<LobbyScreen> {
               child: widget.controller.errorMessage != null
                   ? Padding(
                       padding: const EdgeInsets.all(24),
-                      child: Text(
-                        widget.controller.errorMessage!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: ShadowTheme.hunterAccent),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.wifi_off_rounded,
+                            size: 40,
+                            color: ShadowTheme.warningAmber,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            widget.controller.errorMessage!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: ShadowTheme.hunterAccent,
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          ElevatedButton.icon(
+                            onPressed: () {
+                              final offlineCtrl = SoloBotGameController(
+                                playerId: 'offline_player',
+                                nickname: 'Shadow',
+                              );
+                              Navigator.of(context).pushReplacement(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => LobbyScreen(
+                                    controller: offlineCtrl,
+                                    lockRandomMode: widget.lockRandomMode,
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.offline_bolt_rounded),
+                            label: const Text('Play Offline (vs Bots)'),
+                          ),
+                        ],
                       ),
                     )
                   : const CircularProgressIndicator(
