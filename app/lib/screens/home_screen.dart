@@ -627,6 +627,30 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                       IconButton(
+                        tooltip: 'New recovery key',
+                        icon: const Icon(Icons.key_rounded),
+                        onPressed: () async {
+                          final (ok, code, err) =
+                              await AuthService.regenerateRecoveryCode();
+                          if (!mounted) return;
+                          if (ok && code != null) {
+                            await showRecoveryCodeDialog(
+                              context,
+                              code: code,
+                              title: 'New recovery key',
+                            );
+                          } else {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  err ?? 'Could not create recovery key.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                      IconButton(
                         tooltip: 'Sync now',
                         icon: const Icon(Icons.refresh_rounded),
                         onPressed: () async {

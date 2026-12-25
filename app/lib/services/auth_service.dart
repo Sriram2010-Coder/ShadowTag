@@ -24,8 +24,14 @@ class AuthResult {
   final bool ok;
   final String? error;
   final AuthAccount? account;
+  final String? recoveryCode;
 
-  const AuthResult({required this.ok, this.error, this.account});
+  const AuthResult({
+    required this.ok,
+    this.error,
+    this.account,
+    this.recoveryCode,
+  });
 }
 
 class AuthService {
@@ -86,6 +92,38 @@ class AuthService {
     });
   }
 
+  static Future<AuthResult> resetPassword({
+    required String email,
+    required String recoveryCode,
+    required String newPassword,
+  }) async {
+    return _authPost('/auth/reset-password', {
+      'email': email.trim(),
+      'recoveryCode': recoveryCode.trim(),
+      'newPassword': newPassword,
+    });
+  }
+
+  static Future<(bool ok, String? code, String? error)>
+      regenerateRecoveryCode() async {
+    final session = await loadSession();
+    if (session == null) return (false, null, 'Not signed in.');
+    try {
+      final res = await _sendJson(
+        'POST',
+        '/auth/recovery-code',
+        token: session.token,
+      );
+      if (res.$1 >= 200 && res.$1 < 300) {
+        final code = res.$2['recoveryCode'] as String?;
+        return (code != null && code.isNotEmpty, code, null);
+      }
+      return (false, null, res.$2['error'] as String? ?? 'Request failed');
+    } catch (_) {
+      return (false, null, 'Connection error');
+    }
+  }
+
   static Future<AuthResult> _authPost(
     String path,
     Map<String, dynamic> body,
@@ -100,6 +138,7 @@ class AuthService {
         await _saveSession(token, user, stats);
         return AuthResult(
           ok: true,
+          recoveryCode: data['recoveryCode'] as String?,
           account: AuthAccount(
             id: user['id'] as String,
             email: user['email'] as String,

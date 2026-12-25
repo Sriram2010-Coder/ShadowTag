@@ -93,6 +93,35 @@ function generateToken(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function generateRecoveryCode(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  const chars = Array.from(
+    bytes,
+    (b) => RECOVERY_ALPHABET[b % RECOVERY_ALPHABET.length],
+  ).join('');
+  return `${chars.slice(0, 4)}-${chars.slice(4, 8)}`;
+}
+
+export function normalizeRecoveryCode(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+async function ensureRecoveryTable(db: D1Database): Promise<void> {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS recovery_codes (
+        user_id TEXT PRIMARY KEY,
+        code_hash TEXT NOT NULL,
+        code_salt TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )`,
+    )
+    .run();
+}
+
 function corsHeaders(): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': '*',
@@ -201,7 +230,10 @@ export async function handleAuthRequest(
     const now = Date.now();
     const { hashHex, saltHex } = await hashPassword(password);
     const token = generateToken();
+    const recoveryCode = generateRecoveryCode();
+    const recHash = await hashPassword(normalizeRecoveryCode(recoveryCode));
 
+    await ensureRecoveryTable(env.DB);
     await env.DB.batch([
       env.DB.prepare(
         'INSERT INTO users (id, email, nickname, password_hash, password_salt, created_at) VALUES (?, ?, ?, ?, ?, ?)',
@@ -210,6 +242,9 @@ export async function handleAuthRequest(
         'INSERT INTO user_stats (user_id, updated_at) VALUES (?, ?)',
       ).bind(userId, now),
       env.DB.prepare(
+        'INSERT INTO recovery_codes (user_id, code_hash, code_salt, updated_at) VALUES (?, ?, ?, ?)',
+      ).bind(userId, recHash.hashHex, recHash.saltHex, now),
+      env.DB.prepare(
         'INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
       ).bind(token, userId, now, now + SESSION_TTL_MS),
     ]);
@@ -217,6 +252,7 @@ export async function handleAuthRequest(
     return jsonResponse(
       {
         token,
+        recoveryCode,
         user: { id: userId, email, nickname },
         stats: formatStats(null),
       },
@@ -264,6 +300,116 @@ export async function handleAuthRequest(
 
     return jsonResponse({
       token,
+      user: { id: user.id, email: user.email, nickname: user.nickname },
+      stats: formatStats(statsRow),
+    });
+  }
+
+  if (path === '/auth/recovery-code' && request.method === 'POST') {
+    const auth = await getAuthenticatedUser(request, env.DB);
+    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
+
+    await ensureRecoveryTable(env.DB);
+    const recoveryCode = generateRecoveryCode();
+    const recHash = await hashPassword(normalizeRecoveryCode(recoveryCode));
+    const now = Date.now();
+
+    await env.DB.prepare(
+      `INSERT INTO recovery_codes (user_id, code_hash, code_salt, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         code_hash = excluded.code_hash,
+         code_salt = excluded.code_salt,
+         updated_at = excluded.updated_at`,
+    )
+      .bind(auth.user.id, recHash.hashHex, recHash.saltHex, now)
+      .run();
+
+    return jsonResponse({ recoveryCode });
+  }
+
+  if (path === '/auth/reset-password' && request.method === 'POST') {
+    let body: { email?: string; recoveryCode?: string; newPassword?: string };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON' }, 400);
+    }
+
+    const email = (body.email ?? '').trim().toLowerCase();
+    const normalizedCode = normalizeRecoveryCode(body.recoveryCode ?? '');
+    const newPassword = body.newPassword ?? '';
+
+    if (!email || !email.includes('@')) {
+      return jsonResponse({ error: 'Enter a valid email address.' }, 400);
+    }
+    if (normalizedCode.length !== 8) {
+      return jsonResponse(
+        { error: 'Enter your 8-character recovery key (XXXX-XXXX).' },
+        400,
+      );
+    }
+    if (newPassword.length < 6) {
+      return jsonResponse(
+        { error: 'New password must be at least 6 characters.' },
+        400,
+      );
+    }
+
+    await ensureRecoveryTable(env.DB);
+    const user = await env.DB.prepare(
+      'SELECT id, email, nickname, password_hash, password_salt FROM users WHERE email = ?',
+    )
+      .bind(email)
+      .first<UserRow>();
+
+    if (!user) {
+      return jsonResponse({ error: 'Invalid email or recovery key.' }, 401);
+    }
+
+    const recRow = await env.DB.prepare(
+      'SELECT code_hash, code_salt FROM recovery_codes WHERE user_id = ?',
+    )
+      .bind(user.id)
+      .first<{ code_hash: string; code_salt: string }>();
+
+    if (
+      !recRow ||
+      !(await verifyPassword(normalizedCode, recRow.code_hash, recRow.code_salt))
+    ) {
+      return jsonResponse({ error: 'Invalid email or recovery key.' }, 401);
+    }
+
+    const now = Date.now();
+    const nextPass = await hashPassword(newPassword);
+    const nextRecoveryCode = generateRecoveryCode();
+    const nextRecHash = await hashPassword(
+      normalizeRecoveryCode(nextRecoveryCode),
+    );
+    const token = generateToken();
+
+    await env.DB.batch([
+      env.DB.prepare(
+        'UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?',
+      ).bind(nextPass.hashHex, nextPass.saltHex, user.id),
+      env.DB.prepare(
+        'UPDATE recovery_codes SET code_hash = ?, code_salt = ?, updated_at = ? WHERE user_id = ?',
+      ).bind(nextRecHash.hashHex, nextRecHash.saltHex, now, user.id),
+      env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+      env.DB.prepare(
+        'INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
+      ).bind(token, user.id, now, now + SESSION_TTL_MS),
+    ]);
+
+    const statsRow = await env.DB.prepare(
+      'SELECT * FROM user_stats WHERE user_id = ?',
+    )
+      .bind(user.id)
+      .first<StatsRow>();
+
+    return jsonResponse({
+      token,
+      recoveryCode: nextRecoveryCode,
       user: { id: user.id, email: user.email, nickname: user.nickname },
       stats: formatStats(statsRow),
     });

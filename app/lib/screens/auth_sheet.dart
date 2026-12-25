@@ -1,7 +1,75 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../services/auth_service.dart';
 import '../theme/shadow_theme.dart';
+
+Future<void> showRecoveryCodeDialog(
+  BuildContext context, {
+  required String code,
+  String title = 'Save your recovery key',
+}) {
+  return showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: ShadowTheme.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      title: Text(
+        title,
+        style: ShadowTheme.heroFont(size: 20, letterSpacing: -0.3),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'If you ever forget your password, use this one-time key to reset it.',
+            style: ShadowTheme.bodyFont(size: 13),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+            decoration: BoxDecoration(
+              color: ShadowTheme.bg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: ShadowTheme.signalRed.withValues(alpha: 0.45),
+              ),
+            ),
+            child: SelectableText(
+              code,
+              textAlign: TextAlign.center,
+              style: ShadowTheme.monoFont(
+                size: 22,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: code));
+              ScaffoldMessenger.of(ctx).showSnackBar(
+                const SnackBar(content: Text('Recovery key copied.')),
+              );
+            },
+            icon: const Icon(Icons.copy_rounded, size: 16),
+            label: const Text('Copy key'),
+          ),
+        ],
+      ),
+      actions: [
+        ElevatedButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('I saved it'),
+        ),
+      ],
+    ),
+  );
+}
+
+enum _AuthMode { signUp, login, reset }
 
 class AuthSheet extends StatefulWidget {
   final String initialNickname;
@@ -15,9 +83,10 @@ class AuthSheet extends StatefulWidget {
 class _AuthSheetState extends State<AuthSheet> {
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
+  final _recoveryCtrl = TextEditingController();
   late final TextEditingController _nameCtrl;
 
-  bool _isSignUp = true;
+  _AuthMode _mode = _AuthMode.signUp;
   bool _loading = false;
   String? _error;
 
@@ -31,6 +100,7 @@ class _AuthSheetState extends State<AuthSheet> {
   void dispose() {
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
+    _recoveryCtrl.dispose();
     _nameCtrl.dispose();
     super.dispose();
   }
@@ -41,21 +111,37 @@ class _AuthSheetState extends State<AuthSheet> {
       _error = null;
     });
 
-    final result = _isSignUp
-        ? await AuthService.signUp(
-            email: _emailCtrl.text,
-            password: _passwordCtrl.text,
-            nickname: _nameCtrl.text,
-          )
-        : await AuthService.login(
-            email: _emailCtrl.text,
-            password: _passwordCtrl.text,
-          );
+    final result = switch (_mode) {
+      _AuthMode.signUp => await AuthService.signUp(
+          email: _emailCtrl.text,
+          password: _passwordCtrl.text,
+          nickname: _nameCtrl.text,
+        ),
+      _AuthMode.login => await AuthService.login(
+          email: _emailCtrl.text,
+          password: _passwordCtrl.text,
+        ),
+      _AuthMode.reset => await AuthService.resetPassword(
+          email: _emailCtrl.text,
+          recoveryCode: _recoveryCtrl.text,
+          newPassword: _passwordCtrl.text,
+        ),
+    };
 
     if (!mounted) return;
     setState(() => _loading = false);
 
     if (result.ok) {
+      if (result.recoveryCode != null && result.recoveryCode!.isNotEmpty) {
+        await showRecoveryCodeDialog(
+          context,
+          code: result.recoveryCode!,
+          title: _mode == _AuthMode.reset
+              ? 'Password reset · New key'
+              : 'Save your recovery key',
+        );
+      }
+      if (!mounted) return;
       Navigator.of(context).pop(true);
     } else {
       setState(() => _error = result.error ?? 'Failed. Try again.');
@@ -64,6 +150,17 @@ class _AuthSheetState extends State<AuthSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final title = switch (_mode) {
+      _AuthMode.signUp => 'Create account',
+      _AuthMode.login => 'Sign in',
+      _AuthMode.reset => 'Reset password',
+    };
+    final cta = switch (_mode) {
+      _AuthMode.signUp => 'Create account',
+      _AuthMode.login => 'Sign in',
+      _AuthMode.reset => 'Update password',
+    };
+
     return Padding(
       padding: EdgeInsets.fromLTRB(
         22,
@@ -77,49 +174,52 @@ class _AuthSheetState extends State<AuthSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              _isSignUp ? 'Create account' : 'Sign in',
+              title,
               style: ShadowTheme.heroFont(size: 24, letterSpacing: -0.5),
             ),
             const SizedBox(height: 4),
             Text(
-              'Save your stats & access them on any device.',
+              _mode == _AuthMode.reset
+                  ? 'Enter your email and 8-character recovery key.'
+                  : 'Save your stats & access them on any device.',
               style: ShadowTheme.bodyFont(size: 13),
             ),
             const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: ShadowTheme.bg,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: ShadowTheme.border),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: _ModeToggle(
-                      label: 'Sign up',
-                      selected: _isSignUp,
-                      onTap: () => setState(() {
-                        _isSignUp = true;
-                        _error = null;
-                      }),
+            if (_mode != _AuthMode.reset)
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: ShadowTheme.bg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: ShadowTheme.border),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _ModeToggle(
+                        label: 'Sign up',
+                        selected: _mode == _AuthMode.signUp,
+                        onTap: () => setState(() {
+                          _mode = _AuthMode.signUp;
+                          _error = null;
+                        }),
+                      ),
                     ),
-                  ),
-                  Expanded(
-                    child: _ModeToggle(
-                      label: 'Log in',
-                      selected: !_isSignUp,
-                      onTap: () => setState(() {
-                        _isSignUp = false;
-                        _error = null;
-                      }),
+                    Expanded(
+                      child: _ModeToggle(
+                        label: 'Log in',
+                        selected: _mode == _AuthMode.login,
+                        onTap: () => setState(() {
+                          _mode = _AuthMode.login;
+                          _error = null;
+                        }),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
             const SizedBox(height: 14),
-            if (_isSignUp) ...[
+            if (_mode == _AuthMode.signUp) ...[
               TextField(
                 controller: _nameCtrl,
                 maxLength: 20,
@@ -141,16 +241,58 @@ class _AuthSheetState extends State<AuthSheet> {
               ),
             ),
             const SizedBox(height: 10),
+            if (_mode == _AuthMode.reset) ...[
+              TextField(
+                controller: _recoveryCtrl,
+                textCapitalization: TextCapitalization.characters,
+                autocorrect: false,
+                decoration: const InputDecoration(
+                  hintText: 'Recovery key (XXXX-XXXX)',
+                  prefixIcon: Icon(Icons.key_rounded),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
             TextField(
               controller: _passwordCtrl,
               obscureText: true,
-              decoration: const InputDecoration(
-                hintText: 'Password (min 6 chars)',
-                prefixIcon: Icon(Icons.lock_outline_rounded),
+              decoration: InputDecoration(
+                hintText: _mode == _AuthMode.reset
+                    ? 'New password (min 6 chars)'
+                    : 'Password (min 6 chars)',
+                prefixIcon: const Icon(Icons.lock_outline_rounded),
               ),
             ),
+            if (_mode == _AuthMode.login)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => setState(() {
+                    _mode = _AuthMode.reset;
+                    _error = null;
+                  }),
+                  child: const Text(
+                    'Forgot password?',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                ),
+              )
+            else if (_mode == _AuthMode.reset)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: () => setState(() {
+                    _mode = _AuthMode.login;
+                    _error = null;
+                  }),
+                  child: const Text(
+                    '← Back to Sign in',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                ),
+              ),
             if (_error != null) ...[
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
               Text(
                 _error!,
                 style: const TextStyle(
@@ -160,7 +302,7 @@ class _AuthSheetState extends State<AuthSheet> {
                 ),
               ),
             ],
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             ElevatedButton(
               onPressed: _loading ? null : _submit,
               child: _loading
@@ -172,7 +314,7 @@ class _AuthSheetState extends State<AuthSheet> {
                         color: Colors.white,
                       ),
                     )
-                  : Text(_isSignUp ? 'Create account' : 'Sign in'),
+                  : Text(cta),
             ),
           ],
         ),
