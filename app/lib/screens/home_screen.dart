@@ -245,17 +245,33 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final isPlay = _tab == 0;
-    return Scaffold(
-      backgroundColor: isPlay ? ShadowTheme.signalRed : ShadowTheme.bg,
-      body: Stack(
-        children: [
-          IndexedStack(
-            index: _tab,
-            children: [
-              _buildPlayTab(),
-              _buildYouTab(),
-            ],
-          ),
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+      color: isPlay ? ShadowTheme.signalRed : ShadowTheme.bg,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Stack(
+          children: [
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 240),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, anim) => FadeTransition(
+                opacity: anim,
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: const Offset(0, 0.02),
+                    end: Offset.zero,
+                  ).animate(anim),
+                  child: child,
+                ),
+              ),
+              child: KeyedSubtree(
+                key: ValueKey(_tab),
+                child: _tab == 0 ? _buildPlayTab() : _buildYouTab(),
+              ),
+            ),
 
           // Minimal 2-Tab Floating Bottom Pill Dock (Play | You)
           Positioned(
@@ -299,7 +315,8 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -313,8 +330,8 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           Row(
             children: [
-              const Icon(Icons.radar_rounded, color: Colors.white, size: 22),
-              const SizedBox(width: 6),
+              const _LivePulseRadar(),
+              const SizedBox(width: 8),
               Text(
                 'SHADOWTAG',
                 style: ShadowTheme.brandFont(size: 18, letterSpacing: 1.8),
@@ -441,51 +458,54 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          GridView.count(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            crossAxisCount: 2,
-            mainAxisSpacing: 12,
-            crossAxisSpacing: 12,
-            childAspectRatio: 0.92,
-            children: [
-              AnimatedModeCard(
-                mode: GameMode.classic,
-                badge: 'POPULAR',
-                colors: const [Color(0xFF4A2545), Color(0xFF1D101B)],
-                icon: Icons.directions_run_rounded,
-                onTap: () => _hostGame(mode: GameMode.classic),
-              ),
-              AnimatedModeCard(
-                mode: GameMode.outbreak,
-                badge: 'NEW',
-                colors: const [Color(0xFF7A1C1C), Color(0xFF210909)],
-                icon: Icons.coronavirus_outlined,
-                onTap: () => _hostGame(mode: GameMode.outbreak),
-              ),
-              AnimatedModeCard(
-                mode: GameMode.imposter,
-                badge: 'STEALTH',
-                colors: const [Color(0xFF3E2E5E), Color(0xFF141022)],
-                icon: Icons.visibility_off_rounded,
-                onTap: () => _hostGame(mode: GameMode.imposter),
-              ),
-              AnimatedModeCard(
-                mode: GameMode.mrx,
-                badge: 'REVERSE',
-                colors: const [Color(0xFF0E4D45), Color(0xFF061E1B)],
-                icon: Icons.radar_rounded,
-                onTap: () => _hostGame(mode: GameMode.mrx),
-              ),
-              AnimatedModeCard(
-                mode: GameMode.curfew,
-                badge: 'SHIFTING',
-                colors: const [Color(0xFF6B3F00), Color(0xFF211303)],
-                icon: Icons.blur_circular_rounded,
-                onTap: () => _hostGame(mode: GameMode.curfew),
-              ),
-              _RandomModeCard(onTap: _hostRandomMode),
-            ],
+          _StaggerSlideFade(
+            delayMs: 60,
+            child: GridView.count(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisCount: 2,
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 12,
+              childAspectRatio: 0.92,
+              children: [
+                AnimatedModeCard(
+                  mode: GameMode.classic,
+                  badge: 'POPULAR',
+                  colors: const [Color(0xFF4A2545), Color(0xFF1D101B)],
+                  icon: Icons.directions_run_rounded,
+                  onTap: () => _hostGame(mode: GameMode.classic),
+                ),
+                AnimatedModeCard(
+                  mode: GameMode.outbreak,
+                  badge: 'NEW',
+                  colors: const [Color(0xFF7A1C1C), Color(0xFF210909)],
+                  icon: Icons.coronavirus_outlined,
+                  onTap: () => _hostGame(mode: GameMode.outbreak),
+                ),
+                AnimatedModeCard(
+                  mode: GameMode.imposter,
+                  badge: 'STEALTH',
+                  colors: const [Color(0xFF3E2E5E), Color(0xFF141022)],
+                  icon: Icons.visibility_off_rounded,
+                  onTap: () => _hostGame(mode: GameMode.imposter),
+                ),
+                AnimatedModeCard(
+                  mode: GameMode.mrx,
+                  badge: 'REVERSE',
+                  colors: const [Color(0xFF0E4D45), Color(0xFF061E1B)],
+                  icon: Icons.radar_rounded,
+                  onTap: () => _hostGame(mode: GameMode.mrx),
+                ),
+                AnimatedModeCard(
+                  mode: GameMode.curfew,
+                  badge: 'SHIFTING',
+                  colors: const [Color(0xFF6B3F00), Color(0xFF211303)],
+                  icon: Icons.blur_circular_rounded,
+                  onTap: () => _hostGame(mode: GameMode.curfew),
+                ),
+                _RandomModeCard(onTap: _hostRandomMode),
+              ],
+            ),
           ),
           const SizedBox(height: 20),
 
@@ -816,7 +836,8 @@ class _DockItem extends StatelessWidget {
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
           padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
             color: selected
@@ -824,35 +845,40 @@ class _DockItem extends StatelessWidget {
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(28),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (initial != null)
-                CircleAvatar(
-                  radius: 10,
-                  backgroundColor:
-                      selected ? ShadowTheme.signalRed : ShadowTheme.borderBright,
-                  child: Text(
-                    initial!,
-                    style: const TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w900,
-                      color: Colors.white,
+          child: AnimatedScale(
+            scale: selected ? 1.04 : 0.96,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutBack,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (initial != null)
+                  CircleAvatar(
+                    radius: 10,
+                    backgroundColor:
+                        selected ? ShadowTheme.signalRed : ShadowTheme.borderBright,
+                    child: Text(
+                      initial!,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w900,
+                        color: Colors.white,
+                      ),
                     ),
+                  )
+                else
+                  Icon(icon, size: 20, color: color),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: color,
                   ),
-                )
-              else
-                Icon(icon, size: 20, color: color),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: color,
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -860,7 +886,7 @@ class _DockItem extends StatelessWidget {
   }
 }
 
-class _RedUtilityTile extends StatelessWidget {
+class _RedUtilityTile extends StatefulWidget {
   final IconData icon;
   final String label;
   final VoidCallback onTap;
@@ -872,33 +898,167 @@ class _RedUtilityTile extends StatelessWidget {
   });
 
   @override
+  State<_RedUtilityTile> createState() => _RedUtilityTileState();
+}
+
+class _RedUtilityTileState extends State<_RedUtilityTile> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.16),
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: Colors.white, size: 22),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: Colors.white,
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      child: AnimatedScale(
+        scale: _pressed ? 0.97 : 1.0,
+        duration: const Duration(milliseconds: 110),
+        curve: Curves.easeOutCubic,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Row(
+            children: [
+              Icon(widget.icon, color: Colors.white, size: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  widget.label,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
                 ),
               ),
-            ),
-            const Icon(Icons.chevron_right_rounded, color: Colors.white70),
-          ],
+              const Icon(Icons.chevron_right_rounded, color: Colors.white70),
+            ],
+          ),
         ),
+      ),
+    );
+  }
+}
+
+class _LivePulseRadar extends StatefulWidget {
+  const _LivePulseRadar();
+
+  @override
+  State<_LivePulseRadar> createState() => _LivePulseRadarState();
+}
+
+class _LivePulseRadarState extends State<_LivePulseRadar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: SizedBox(
+        width: 26,
+        height: 26,
+        child: AnimatedBuilder(
+          animation: _ctrl,
+          builder: (_, child) {
+            final t = _ctrl.value;
+            return Stack(
+              alignment: Alignment.center,
+              children: [
+                Transform.scale(
+                  scale: 0.8 + t * 0.7,
+                  child: Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: (1 - t) * 0.55),
+                        width: 1.6,
+                      ),
+                    ),
+                  ),
+                ),
+                child!,
+              ],
+            );
+          },
+          child: const Icon(Icons.radar_rounded, color: Colors.white, size: 20),
+        ),
+      ),
+    );
+  }
+}
+
+class _StaggerSlideFade extends StatefulWidget {
+  final int delayMs;
+  final Widget child;
+
+  const _StaggerSlideFade({
+    required this.delayMs,
+    required this.child,
+  });
+
+  @override
+  State<_StaggerSlideFade> createState() => _StaggerSlideFadeState();
+}
+
+class _StaggerSlideFadeState extends State<_StaggerSlideFade>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _fade;
+  late final Animation<Offset> _slide;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 340),
+    );
+    _fade = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
+    _slide = Tween<Offset>(
+      begin: const Offset(0, 0.04),
+      end: Offset.zero,
+    ).animate(_fade);
+    Future.delayed(Duration(milliseconds: widget.delayMs), () {
+      if (mounted) _ctrl.forward();
+    });
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _fade,
+      child: SlideTransition(
+        position: _slide,
+        child: widget.child,
       ),
     );
   }
