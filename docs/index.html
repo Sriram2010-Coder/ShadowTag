@@ -930,7 +930,7 @@
               </div>
               <input type="range" id="player-slider" class="scaler-slider" min="3" max="30" value="10" />
               <div class="scaler-readout">
-                <div class="scaler-chip"><b id="hunter-count-lbl" style="color:var(--red);">2</b><span>Hunters (1 : 5)</span></div>
+                <div class="scaler-chip"><b id="hunter-count-lbl" style="color:var(--red);">2</b><span>Hunters (2 / 5 Runners)</span></div>
                 <div class="scaler-chip"><b id="runner-count-lbl" style="color:var(--mint);">8</b><span>Runners</span></div>
               </div>
             </div>
@@ -949,7 +949,7 @@
       <div class="steps" id="steps-grid">
         <div class="step spotlight reveal"><div class="step-num">01</div><h3>Host or Join</h3><p>Create a 6-letter room, join friends, or launch Solo Practice against bots.</p></div>
         <div class="step spotlight reveal"><div class="step-num">02</div><h3>Draw the Zone</h3><p>Sketch a freehand polygon or circle on satellite maps. Stray out 30s and GPS shows.</p></div>
-        <div class="step spotlight reveal"><div class="step-num">03</div><h3>Auto Teams</h3><p>1 Hunter per 5 Runners automatically across 5 modes or locked Random (min 3 players).</p></div>
+        <div class="step spotlight reveal"><div class="step-num">03</div><h3>Auto Teams</h3><p>Old rule baseline plus 2 Hunters for every 5 Runners across 5 modes or locked Random (min 3 players).</p></div>
         <div class="step spotlight reveal"><div class="step-num">04</div><h3>Head Start</h3><p>Runners scatter and hide while Hunters wait at base for the countdown.</p></div>
         <div class="step spotlight reveal"><div class="step-num">05</div><h3>Radar Pings</h3><p>Periodic snapshots reveal Runner positions—counter with Ghost Cloak or Decoy.</p></div>
         <div class="step spotlight reveal"><div class="step-num">06</div><h3>Shrink &amp; Radio</h3><p>The safe zone tightens with the match timer while squads coordinate on Walkie-Talkie.</p></div>
@@ -1455,7 +1455,10 @@
     const dotArena = document.getElementById('dot-arena');
     function renderScale() {
       const total = parseInt(pSlider.value, 10);
-      const hunters = Math.ceil(total / 5);
+      let hunters = Math.max(1, Math.ceil(total / 5));
+      while (Math.floor((total - hunters) / 5) * 2 > hunters) {
+        hunters++;
+      }
       pCount.textContent = total;
       hCount.textContent = hunters;
       rCount.textContent = total - hunters;
