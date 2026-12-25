@@ -40,10 +40,6 @@ class WorkerGameController extends GameSessionController {
   final String playerId;
   final String nickname;
   final PlayerRole initialRole;
-  final bool isOfflineLan;
-  final String? lanEndpointLabel;
-  final String? lanJoinUri;
-  final VoidCallback? onDispose;
 
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _sub;
@@ -62,10 +58,6 @@ class WorkerGameController extends GameSessionController {
     required this.playerId,
     required this.nickname,
     this.initialRole = PlayerRole.runner,
-    this.isOfflineLan = false,
-    this.lanEndpointLabel,
-    this.lanJoinUri,
-    this.onDispose,
   }) {
     _connect();
   }
@@ -241,7 +233,6 @@ class WorkerGameController extends GameSessionController {
     _reconnectTimer?.cancel();
     _sub?.cancel();
     _channel?.sink.close();
-    onDispose?.call();
     super.dispose();
   }
 }

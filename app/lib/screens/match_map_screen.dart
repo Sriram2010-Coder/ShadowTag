@@ -1181,6 +1181,43 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (!widget.controller.isConnected)
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xEB1A1514),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: ShadowTheme.warningAmber,
+                              width: 1.2,
+                            ),
+                          ),
+                          child: const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.wifi_off_rounded,
+                                size: 15,
+                                color: ShadowTheme.warningAmber,
+                              ),
+                              SizedBox(width: 8),
+                              Text(
+                                'OFFLINE — RECONNECTING…',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 0.9,
+                                  color: ShadowTheme.warningAmber,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       if (_isTransmitting)
                         Container(
                           width: double.infinity,
