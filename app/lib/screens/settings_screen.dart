@@ -22,6 +22,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   bool _hapticsEnabled = true;
   int _refreshRateHz = 120;
+  List<int> _supportedRefreshRates = const [60, 120];
   bool _fitnessUnlocked = false;
   bool _fitnessEnabled = false;
   bool _hcPermGranted = false;
@@ -39,6 +40,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _load() async {
     final haptics = await StatsService.isHapticsEnabled();
     final hz = await StatsService.getRefreshRateHz();
+    var supportedRates = const [60, 120];
+    try {
+      final rawRates =
+          await _displayChannel.invokeMethod<List<dynamic>>('getSupportedRefreshRates');
+      if (rawRates != null && rawRates.isNotEmpty) {
+        supportedRates = rawRates.map((e) => (e as num).toInt()).toList();
+      }
+    } catch (_) {}
     final unlocked = await StatsService.isFitnessUnlocked();
     final enabled = await StatsService.isFitnessEnabled();
     final connected = await FitnessIntegrationService.getConnectedIds();
@@ -53,6 +62,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _hapticsEnabled = haptics;
       _refreshRateHz = hz;
+      _supportedRefreshRates = supportedRates;
       _fitnessUnlocked = unlocked;
       _fitnessEnabled = enabled;
       _hcPermGranted = hcGranted;
@@ -215,7 +225,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                     Text(
-                      '$_refreshRateHz Hz',
+                      _refreshRateHz <= 0
+                          ? 'Adaptive (VRR)'
+                          : '$_refreshRateHz Hz',
                       style: ShadowTheme.monoFont(
                         size: 13,
                         color: ShadowTheme.signalRed,
@@ -223,20 +235,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 4),
+                Text(
+                  _refreshRateHz <= 0
+                      ? 'Automatically scales refresh rate for smoothness & battery'
+                      : 'Locked to $_refreshRateHz Hz on supported screens',
+                  style: ShadowTheme.bodyFont(
+                    size: 12,
+                    color: ShadowTheme.textSecondary,
+                  ),
+                ),
                 const SizedBox(height: 10),
-                SegmentedButton<int>(
-                  segments: const [
-                    ButtonSegment(
-                      value: 60,
-                      label: Text('60 Hz'),
-                    ),
-                    ButtonSegment(
-                      value: 120,
-                      label: Text('120 Hz'),
-                    ),
+                Row(
+                  children: [
+                    for (final option in [0, ..._supportedRefreshRates]) ...[
+                      if (option != 0) const SizedBox(width: 6),
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => _setRefreshRate(option),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            decoration: BoxDecoration(
+                              color: _refreshRateHz == option
+                                  ? ShadowTheme.signalRed
+                                  : ShadowTheme.surfaceElevated,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: _refreshRateHz == option
+                                    ? ShadowTheme.signalRed
+                                    : ShadowTheme.border,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              option == 0 ? 'Auto' : '$option Hz',
+                              style: ShadowTheme.monoFont(
+                                size: 12,
+                                color: _refreshRateHz == option
+                                    ? Colors.white
+                                    : ShadowTheme.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
-                  selected: {_refreshRateHz},
-                  onSelectionChanged: (sel) => _setRefreshRate(sel.first),
                 ),
               ],
             ),

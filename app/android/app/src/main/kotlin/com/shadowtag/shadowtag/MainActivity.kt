@@ -62,6 +62,37 @@ class MainActivity : FlutterActivity() {
         applyRefreshRate(savedHz)
     }
 
+    private fun getSupportedRefreshRates(): List<Int> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return listOf(60)
+        val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay
+        } ?: return listOf(60)
+        val current = disp.mode
+        val rates = disp.supportedModes
+            .filter {
+                it.physicalWidth == current.physicalWidth &&
+                    it.physicalHeight == current.physicalHeight
+            }
+            .map { kotlin.math.round(it.refreshRate).toInt() }
+            .distinct()
+            .sorted()
+        return if (rates.isNotEmpty()) rates else listOf(60)
+    }
+
+    private fun findSurfaceView(view: android.view.View?): android.view.SurfaceView? {
+        if (view is android.view.SurfaceView) return view
+        if (view is android.view.ViewGroup) {
+            for (i in 0 until view.childCount) {
+                val found = findSurfaceView(view.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
     private fun applyRefreshRate(targetHz: Int) {
         runOnUiThread {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -72,21 +103,54 @@ class MainActivity : FlutterActivity() {
                     windowManager.defaultDisplay
                 }
                 d?.let { disp ->
-                    val current = disp.mode
-                    val sameRes = disp.supportedModes.filter {
-                        it.physicalWidth == current.physicalWidth &&
-                            it.physicalHeight == current.physicalHeight
-                    }
-                    val chosen = if (targetHz <= 60) {
-                        sameRes.minByOrNull { kotlin.math.abs(it.refreshRate - 60f) }
+                    val params = window.attributes
+                    var appliedRate = 0f
+                    if (targetHz <= 0) {
+                        params.preferredDisplayModeId = 0
+                        params.preferredRefreshRate = 0f
                     } else {
-                        sameRes.maxByOrNull { it.refreshRate }
+                        val current = disp.mode
+                        val sameRes = disp.supportedModes.filter {
+                            it.physicalWidth == current.physicalWidth &&
+                                it.physicalHeight == current.physicalHeight
+                        }
+                        val chosen = sameRes.minByOrNull {
+                            kotlin.math.abs(it.refreshRate - targetHz.toFloat())
+                        }
+                        if (chosen != null) {
+                            params.preferredDisplayModeId = chosen.modeId
+                            params.preferredRefreshRate = chosen.refreshRate
+                            appliedRate = chosen.refreshRate
+                        }
                     }
-                    if (chosen != null) {
-                        val params = window.attributes
-                        params.preferredDisplayModeId = chosen.modeId
-                        params.preferredRefreshRate = chosen.refreshRate
-                        window.attributes = params
+                    window.attributes = params
+
+                    if (Build.VERSION.SDK_INT >= 35) {
+                        try {
+                            window.javaClass
+                                .getMethod(
+                                    "setFrameRatePowerSavingsBalanced",
+                                    Boolean::class.javaPrimitiveType
+                                )
+                                .invoke(window, targetHz <= 0)
+                        } catch (_: Exception) {}
+                    }
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        try {
+                            val surface = findSurfaceView(window.decorView)?.holder?.surface
+                            if (surface != null && surface.isValid) {
+                                surface.setFrameRate(
+                                    appliedRate,
+                                    if (appliedRate > 0f) {
+                                        android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+                                    } else {
+                                        android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
+                                    },
+                                    android.view.Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                                )
+                            }
+                        } catch (_: Exception) {}
                     }
                 }
             }
@@ -215,6 +279,9 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, displayChannelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "getSupportedRefreshRates" -> {
+                        result.success(getSupportedRefreshRates())
+                    }
                     "setRefreshRate" -> {
                         val hz = (call.argument<Number>("hz") ?: 120).toInt()
                         getSharedPreferences("shadowtag_display_prefs", Context.MODE_PRIVATE)
