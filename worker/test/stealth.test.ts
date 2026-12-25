@@ -165,10 +165,12 @@ describe('GameRoom Durable Object WebSocket & Alarm integration', () => {
 
     let hunterSock = makeMockSocket();
     let runnerSock = makeMockSocket();
+    let extraSock = makeMockSocket();
     mockDo.ctx.acceptWebSocket(hunterSock.ws);
     mockDo.ctx.acceptWebSocket(runnerSock.ws);
+    mockDo.ctx.acceptWebSocket(extraSock.ws);
 
-    // Join Hunter (Host) and Runner
+    // Join Hunter (Host) and 2 Runners (min 3 players required)
     await room.webSocketMessage(
       hunterSock.ws,
       JSON.stringify({
@@ -176,6 +178,15 @@ describe('GameRoom Durable Object WebSocket & Alarm integration', () => {
         playerId: 'h1',
         nickname: 'AlphaHunter',
         role: 'hunter',
+      }),
+    );
+    await room.webSocketMessage(
+      extraSock.ws,
+      JSON.stringify({
+        type: 'join',
+        playerId: 'r2',
+        nickname: 'ExtraRunner',
+        role: 'runner',
       }),
     );
     await room.webSocketMessage(
@@ -220,11 +231,15 @@ describe('GameRoom Durable Object WebSocket & Alarm integration', () => {
     );
     expect(mockDo.getAlarmAt()).not.toBeNull();
 
-    // Roles are randomly assigned on match start; bind variables to whichever socket got Hunter vs Runner.
-    const hPostRole = (hunterSock.ws.deserializeAttachment() as PlayerAttachment).role;
-    if (hPostRole !== 'hunter') {
-      [hunterSock, runnerSock] = [runnerSock, hunterSock];
-    }
+    // Roles are randomly assigned on match start; bind variables so hunterSock is the Hunter.
+    const trio = [hunterSock, runnerSock, extraSock];
+    const hIdx = trio.findIndex(
+      (s) => (s.ws.deserializeAttachment() as PlayerAttachment).role === 'hunter',
+    );
+    hunterSock = trio[hIdx];
+    const runners = trio.filter((_, i) => i !== hIdx);
+    runnerSock = runners[0];
+    extraSock = runners[1];
     const runnerId = (runnerSock.ws.deserializeAttachment() as PlayerAttachment).id;
 
     // Advance past head start -> active
@@ -307,9 +322,13 @@ describe('GameRoom Durable Object WebSocket & Alarm integration', () => {
     expect(exposedRunner?.isOutOfBoundsExposed).toBe(true);
     expect(exposedRunner?.lastPosition?.lat).toBeCloseTo(37.795);
 
-    // Outbreak mode: Runner taps "I Got Tagged" -> converts to Hunter and ends match
+    // Outbreak mode: both Runners tag out -> convert to Hunters and end match
     await room.webSocketMessage(
       runnerSock.ws,
+      JSON.stringify({ type: 'tag_self' }),
+    );
+    await room.webSocketMessage(
+      extraSock.ws,
       JSON.stringify({ type: 'tag_self' }),
     );
     const endedView =
@@ -325,6 +344,8 @@ describe('GameRoom Durable Object WebSocket & Alarm integration', () => {
     await room.webSocketClose(hunterSock.ws, 1000, 'bye', true);
     mockDo.ctx.removeSocket(runnerSock.ws);
     await room.webSocketClose(runnerSock.ws, 1000, 'bye', true);
+    mockDo.ctx.removeSocket(extraSock.ws);
+    await room.webSocketClose(extraSock.ws, 1000, 'bye', true);
 
     expect(mockDo.storage.deleteAlarm).toHaveBeenCalled();
     expect(mockDo.storage.deleteAll).toHaveBeenCalled();
@@ -360,6 +381,13 @@ describe('GameRoom Durable Object WebSocket & Alarm integration', () => {
     expect(guestLobby.config.isRandomMode).toBe(true);
     expect(guestLobby.config.mode).toBe('mrx');
 
+    const guestSock2 = makeMockSocket();
+    mockDo.ctx.acceptWebSocket(guestSock2.ws);
+    await room.webSocketMessage(
+      guestSock2.ws,
+      JSON.stringify({ type: 'join', playerId: 'p3', nickname: 'Guest2' }),
+    );
+
     await room.webSocketMessage(
       hostSock.ws,
       JSON.stringify({ type: 'start_match' }),
@@ -372,19 +400,22 @@ describe('GameRoom Durable Object WebSocket & Alarm integration', () => {
     expect(roles).toContain('hunter');
     expect(roles).toContain('runner');
 
-    // Hunter tags the Runner by their 6-digit tagCode -> game ends when all Runners are caught!
-    const startedHost =
-      hostSock.getMessages()[hostSock.getMessages().length - 1].data;
-    const isHostHunter = startedHost.self.role === 'hunter';
-    const activeHunterSock = isHostHunter ? hostSock : guestSock;
-    const activeRunnerData = isHostHunter ? started : startedHost;
-    const runnerTagCode = activeRunnerData.self.tagCode;
-    expect(runnerTagCode).toMatch(/^\d{6}$/);
-
-    await room.webSocketMessage(
-      activeHunterSock.ws,
-      JSON.stringify({ type: 'tag_by_code', tagCode: runnerTagCode }),
-    );
+    // Hunter tags every Runner by their 6-digit tagCode -> game ends when all Runners are caught!
+    const allSocks = [hostSock, guestSock, guestSock2];
+    const activeHunterSock = allSocks.find(
+      (s) =>
+        (s.ws.deserializeAttachment() as PlayerAttachment).role === 'hunter',
+    )!;
+    const runnerSocks = allSocks.filter((s) => s !== activeHunterSock);
+    for (const rs of runnerSocks) {
+      const rState = rs.getMessages()[rs.getMessages().length - 1].data;
+      const runnerTagCode = rState.self.tagCode;
+      expect(runnerTagCode).toMatch(/^\d{6}$/);
+      await room.webSocketMessage(
+        activeHunterSock.ws,
+        JSON.stringify({ type: 'tag_by_code', tagCode: runnerTagCode }),
+      );
+    }
     const ended =
       activeHunterSock.getMessages()[activeHunterSock.getMessages().length - 1]
         .data;
@@ -392,11 +423,45 @@ describe('GameRoom Durable Object WebSocket & Alarm integration', () => {
     expect(ended.winner).toBe('hunters');
   });
 
+  it('rejects start_match when fewer than 3 players are in the lobby', async () => {
+    const mockDo = makeMockDurableObjectState();
+    const room = new GameRoom(mockDo.ctx, {} as never);
+    const s1 = makeMockSocket();
+    const s2 = makeMockSocket();
+
+    mockDo.ctx.acceptWebSocket(s1.ws);
+    await room.webSocketMessage(
+      s1.ws,
+      JSON.stringify({ type: 'join', playerId: 'p1', nickname: 'Host' }),
+    );
+    await room.webSocketMessage(
+      s1.ws,
+      JSON.stringify({ type: 'start_match' }),
+    );
+    expect(s1.getMessages().at(-1)?.type).toBe('error');
+
+    mockDo.ctx.acceptWebSocket(s2.ws);
+    await room.webSocketMessage(
+      s2.ws,
+      JSON.stringify({ type: 'join', playerId: 'p2', nickname: 'Guest' }),
+    );
+    await room.webSocketMessage(
+      s1.ws,
+      JSON.stringify({ type: 'start_match' }),
+    );
+    expect(s1.getMessages().at(-1)?.type).toBe('error');
+    expect(
+      (s1.getMessages().at(-1) as { type: string; message?: string } | undefined)
+        ?.message,
+    ).toContain('at least 3 players');
+  });
+
   it('isolates walkie-talkie radio_message strictly to same-role squad', async () => {
     const mockDo = makeMockDurableObjectState();
     const room = new GameRoom(mockDo.ctx, {} as never);
     const s1 = makeMockSocket();
     const s2 = makeMockSocket();
+    const s3 = makeMockSocket();
 
     mockDo.ctx.acceptWebSocket(s1.ws);
     await room.webSocketMessage(
@@ -408,14 +473,22 @@ describe('GameRoom Durable Object WebSocket & Alarm integration', () => {
       s2.ws,
       JSON.stringify({ type: 'join', playerId: 'u2', nickname: 'Bravo' }),
     );
+    mockDo.ctx.acceptWebSocket(s3.ws);
+    await room.webSocketMessage(
+      s3.ws,
+      JSON.stringify({ type: 'join', playerId: 'u3', nickname: 'Charlie' }),
+    );
     await room.webSocketMessage(
       s1.ws,
       JSON.stringify({ type: 'start_match' }),
     );
 
-    const s1Role = (s1.ws.deserializeAttachment() as PlayerAttachment).role;
-    const hunterWs = s1Role === 'hunter' ? s1 : s2;
-    const runnerWs = s1Role === 'hunter' ? s2 : s1;
+    const radioSocks = [s1, s2, s3];
+    const hunterWs = radioSocks.find(
+      (s) =>
+        (s.ws.deserializeAttachment() as PlayerAttachment).role === 'hunter',
+    )!;
+    const runnerWs = radioSocks.find((s) => s !== hunterWs)!;
 
     hunterWs.clearMessages();
     runnerWs.clearMessages();
@@ -473,6 +546,7 @@ describe('GameRoom Durable Object WebSocket & Alarm integration', () => {
     const room = new GameRoom(mockDo.ctx, {} as never);
     const s1 = makeMockSocket();
     const s2 = makeMockSocket();
+    const s3 = makeMockSocket();
 
     mockDo.ctx.acceptWebSocket(s1.ws);
     await room.webSocketMessage(
@@ -483,6 +557,11 @@ describe('GameRoom Durable Object WebSocket & Alarm integration', () => {
     await room.webSocketMessage(
       s2.ws,
       JSON.stringify({ type: 'join', playerId: 'p2', nickname: 'Two' }),
+    );
+    mockDo.ctx.acceptWebSocket(s3.ws);
+    await room.webSocketMessage(
+      s3.ws,
+      JSON.stringify({ type: 'join', playerId: 'p3', nickname: 'Three' }),
     );
     await room.webSocketMessage(
       s1.ws,
@@ -496,6 +575,10 @@ describe('GameRoom Durable Object WebSocket & Alarm integration', () => {
     await room.webSocketMessage(
       s2.ws,
       JSON.stringify({ type: 'location_update', lat: 37.776, lng: -122.418 }),
+    );
+    await room.webSocketMessage(
+      s3.ws,
+      JSON.stringify({ type: 'location_update', lat: 37.777, lng: -122.417 }),
     );
 
     // Wrong passcode -> no reveal

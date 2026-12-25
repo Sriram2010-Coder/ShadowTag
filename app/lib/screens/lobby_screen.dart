@@ -347,23 +347,36 @@ class _LobbyScreenState extends State<LobbyScreen> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
               child: isHost
-                  ? ElevatedButton(
-                      onPressed: widget.controller.startMatch,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: ShadowTheme.signalRed,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 17),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                      ),
-                      child: const Text(
-                        'Start game',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
+                  ? Builder(
+                      builder: (_) {
+                        final count = state.players.length;
+                        final canStart = isSolo || count >= 3;
+                        final missing = 3 - count;
+                        return ElevatedButton(
+                          onPressed:
+                              canStart ? widget.controller.startMatch : null,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: ShadowTheme.signalRed,
+                            disabledBackgroundColor:
+                                ShadowTheme.surfaceElevated,
+                            foregroundColor: Colors.white,
+                            disabledForegroundColor: ShadowTheme.textSecondary,
+                            padding: const EdgeInsets.symmetric(vertical: 17),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                          ),
+                          child: Text(
+                            canStart
+                                ? 'Start game'
+                                : 'Need $missing more player${missing == 1 ? '' : 's'} (min 3)',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        );
+                      },
                     )
                   : const Padding(
                       padding: EdgeInsets.all(12),

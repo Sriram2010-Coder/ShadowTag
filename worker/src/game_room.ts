@@ -112,6 +112,14 @@ export class GameRoom {
         if (!attachment?.id) return;
         const actor = state.players[attachment.id];
         if (!actor?.isHost || state.phase !== 'lobby') return;
+        const playerCount = Object.keys(state.players).length;
+        if (playerCount < 3) {
+          this.sendError(
+            ws,
+            `Need at least 3 players to start a match (${playerCount}/3 ready).`,
+          );
+          return;
+        }
         await this.startMatch(state, now);
         break;
       }

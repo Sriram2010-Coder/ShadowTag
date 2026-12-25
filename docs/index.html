@@ -1267,7 +1267,7 @@
       <div class="sec-head reveal">
         <div class="sec-label">Auto-Balance Calculator</div>
         <h2>Preview your lobby split.</h2>
-        <p class="sec-sub">Drag the slider to see how ShadowTag automatically scales Hunters (1 per 5 players).</p>
+        <p class="sec-sub">Minimum 3 players required per match. Drag the slider to see how Hunters auto-scale (1 per 5 players).</p>
       </div>
       <div class="scaler-card reveal">
         <div>
@@ -1275,7 +1275,7 @@
             <span style="font-size:14px;color:var(--muted);font-weight:600;">Total players in lobby</span>
             <span id="player-count-lbl" style="font-family:'Syne',sans-serif;font-size:32px;font-weight:800;">10</span>
           </div>
-          <input type="range" id="player-slider" class="scaler-slider" min="2" max="30" value="10" />
+          <input type="range" id="player-slider" class="scaler-slider" min="3" max="30" value="10" />
           <div class="scaler-readout">
             <div class="scaler-chip">
               <b id="hunter-count-lbl" style="color:var(--red);">2</b>
@@ -1297,6 +1297,10 @@
         <h2>Quick answers.</h2>
       </div>
       <div class="faq-list reveal">
+        <div class="faq-item">
+          <button class="faq-q" type="button">How many players are needed to start?<span class="plus">+</span></button>
+          <div class="faq-a"><div>Multiplayer matches require a minimum of 3 players so there is always a real chase (1 Hunter vs 2+ Runners). If you are alone, use Solo Practice vs Bots anytime.</div></div>
+        </div>
         <div class="faq-item">
           <button class="faq-q" type="button">Do players need an account to play?<span class="plus">+</span></button>
           <div class="faq-a"><div>No. Open ShadowTag, type a nickname, and host or join a 6-letter room code right away. Signing in is optional and only used to sync stats across devices.</div></div>
