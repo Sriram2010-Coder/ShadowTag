@@ -58,7 +58,11 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         cleanupCachedUpdateApk()
-        applySavedRefreshRate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        window?.decorView?.post { applySavedRefreshRate() }
     }
 
     private fun cleanupCachedUpdateApk() {
@@ -67,45 +71,63 @@ class MainActivity : FlutterActivity() {
             if (cached.exists()) {
                 cached.delete()
             }
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
     }
 
     override fun onResume() {
         super.onResume()
-        window.decorView.post { applySavedRefreshRate() }
+        window?.decorView?.post { applySavedRefreshRate() }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            window.decorView.post { applySavedRefreshRate() }
+            window?.decorView?.post { applySavedRefreshRate() }
         }
     }
 
     private fun applySavedRefreshRate() {
-        val savedHz = getSharedPreferences("shadowtag_display_prefs", Context.MODE_PRIVATE)
-            .getInt("target_hz", 120)
-        applyRefreshRate(savedHz)
+        try {
+            val savedHz = getSharedPreferences("shadowtag_display_prefs", Context.MODE_PRIVATE)
+                .getInt("target_hz", 120)
+            applyRefreshRate(savedHz)
+        } catch (_: Throwable) {}
+    }
+
+    private fun safeDisplay(): android.view.Display? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val d = display
+                if (d != null) return d
+            } catch (_: Throwable) {
+                // On some Android 11 ROMs, getDisplay() throws before window attach.
+            }
+        }
+        return try {
+            @Suppress("DEPRECATION")
+            windowManager?.defaultDisplay
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun getSupportedRefreshRates(): List<Int> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return listOf(60)
-        val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            display
-        } else {
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay
-        } ?: return listOf(60)
-        val current = disp.mode
-        val rates = disp.supportedModes
-            .filter {
-                it.physicalWidth == current.physicalWidth &&
-                    it.physicalHeight == current.physicalHeight
-            }
-            .map { kotlin.math.round(it.refreshRate).toInt() }
-            .distinct()
-            .sorted()
-        return if (rates.isNotEmpty()) rates else listOf(60)
+        return try {
+            val disp = safeDisplay() ?: return listOf(60)
+            val current = disp.mode
+            val rates = disp.supportedModes
+                .filter {
+                    it.physicalWidth == current.physicalWidth &&
+                        it.physicalHeight == current.physicalHeight
+                }
+                .map { kotlin.math.round(it.refreshRate).toInt() }
+                .distinct()
+                .sorted()
+            if (rates.isNotEmpty()) rates else listOf(60)
+        } catch (_: Throwable) {
+            listOf(60)
+        }
     }
 
     private fun findSurfaceView(view: android.view.View?): android.view.SurfaceView? {
@@ -121,14 +143,9 @@ class MainActivity : FlutterActivity() {
 
     private fun applyRefreshRate(targetHz: Int) {
         runOnUiThread {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val d = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    display
-                } else {
-                    @Suppress("DEPRECATION")
-                    windowManager.defaultDisplay
-                }
-                d?.let { disp ->
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !isFinishing && !isDestroyed) {
+                    val disp = safeDisplay() ?: return@runOnUiThread
                     val params = window.attributes
                     var appliedRate = 0f
                     if (targetHz <= 0) {
@@ -159,7 +176,7 @@ class MainActivity : FlutterActivity() {
                                     Boolean::class.javaPrimitiveType
                                 )
                                 .invoke(window, targetHz <= 0)
-                        } catch (_: Exception) {}
+                        } catch (_: Throwable) {}
                     }
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -180,10 +197,10 @@ class MainActivity : FlutterActivity() {
                                     }
                                 )
                             }
-                        } catch (_: Exception) {}
+                        } catch (_: Throwable) {}
                     }
                 }
-            }
+            } catch (_: Throwable) {}
         }
     }
 
@@ -538,18 +555,20 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                notifChannelId,
-                "Runner Tag Code",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Shows your Runner Tag Code and QR on the lock screen during active matches."
-                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    notifChannelId,
+                    "Runner Tag Code",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Shows your Runner Tag Code and QR on the lock screen during active matches."
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                }
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.createNotificationChannel(channel)
             }
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(channel)
-        }
+        } catch (_: Throwable) {}
     }
 
     private fun showLockScreenNotification(title: String, body: String, qrPng: ByteArray?) {

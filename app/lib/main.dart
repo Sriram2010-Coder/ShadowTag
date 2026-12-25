@@ -7,8 +7,12 @@ import 'theme/shadow_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await StorageManager.checkAndHandleUpdate();
-  await UpdateService.cleanupDownloadedUpdate();
+  try {
+    await StorageManager.checkAndHandleUpdate();
+  } catch (_) {}
+  try {
+    await UpdateService.cleanupDownloadedUpdate();
+  } catch (_) {}
   runApp(const ShadowTagApp());
 }
 
