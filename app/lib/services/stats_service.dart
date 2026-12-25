@@ -29,6 +29,10 @@ class StatsService {
   static const _kHapticsEnabled = 'shadowtag_haptics_enabled';
   static const _kSatelliteMap = 'shadowtag_satellite_map';
   static const _kRefreshRateHz = 'shadowtag_refresh_rate_hz';
+  static const _kOnboardingComplete = 'shadowtag_onboarding_complete';
+  static const _kBirthDateIso = 'shadowtag_birth_date';
+  static const _kAge = 'shadowtag_age';
+  static const _kNickname = 'shadowtag_nickname';
 
   static Future<AgentStats> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -155,5 +159,27 @@ class StatsService {
   static Future<void> setRefreshRateHz(int hz) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kRefreshRateHz, hz);
+  }
+
+  static Future<bool> isOnboardingComplete() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_kOnboardingComplete) ?? false;
+  }
+
+  static Future<void> setOnboardingComplete(bool done) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kOnboardingComplete, done);
+  }
+
+  static Future<void> saveOnboardingProfile({
+    required String nickname,
+    required DateTime birthDate,
+    required int age,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final clean = nickname.trim().isEmpty ? 'Shadow' : nickname.trim();
+    await prefs.setString(_kNickname, clean);
+    await prefs.setString(_kBirthDateIso, birthDate.toIso8601String());
+    await prefs.setInt(_kAge, age);
   }
 }

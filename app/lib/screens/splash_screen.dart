@@ -2,8 +2,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../services/stats_service.dart';
 import '../theme/shadow_theme.dart';
 import 'home_screen.dart';
+import 'onboarding_screen.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -99,13 +101,17 @@ class _SplashScreenState extends State<SplashScreen>
     });
   }
 
-  void _enterHome() {
+  Future<void> _enterHome() async {
     if (_navigated || !mounted) return;
     _navigated = true;
+    final done = await StatsService.isOnboardingComplete();
+    if (!mounted) return;
+    final Widget next =
+        done ? const HomeScreen() : const OnboardingScreen();
     Navigator.of(context).pushReplacement(
       PageRouteBuilder<void>(
         transitionDuration: const Duration(milliseconds: 360),
-        pageBuilder: (_, __, ___) => const HomeScreen(),
+        pageBuilder: (_, __, ___) => next,
         transitionsBuilder: (_, animation, __, child) {
           final curved = CurvedAnimation(
             parent: animation,

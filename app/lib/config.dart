@@ -9,7 +9,7 @@ const String defaultWorkerWsUrl =
 const int appStorageVersion = 1;
 
 /// Display version label.
-const String appVersionLabel = 'v1.2.3';
+const String appVersionLabel = 'v1.2.4';
 
 /// GitHub repository slug used for in-app release update checks.
 const String githubRepoSlug = 'Sriram2010-Coder/ShadowTag';
