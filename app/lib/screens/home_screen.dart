@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -109,43 +108,12 @@ class _HomeScreenState extends State<HomeScreen> {
     return 'Rookie';
   }
 
-  Future<bool> _hasInternet() async {
-    try {
-      final result = await InternetAddress.lookup(
-        'shadowtag-worker.sriramlekha378.workers.dev',
-      ).timeout(const Duration(milliseconds: 1400));
-      return result.isNotEmpty && result.first.rawAddress.isNotEmpty;
-    } catch (_) {
-      return false;
-    }
-  }
-
   Future<void> _hostGame({
     GameMode mode = GameMode.classic,
     bool lockRandomMode = false,
   }) async {
     HapticFeedback.lightImpact();
     await _saveNickname();
-    final online = await _hasInternet();
-    if (!online) {
-      final offlineCtrl = SoloBotGameController(
-        playerId: _effectivePlayerId,
-        nickname: _effectiveNickname,
-      );
-      await offlineCtrl.updateConfig(
-        MatchConfig(
-          mode: mode,
-          isRandomMode: lockRandomMode,
-          headStartSeconds: 15,
-          pingIntervalSeconds: 20,
-          zoneShrinkIntervalSeconds: 30,
-          zoneShrinkAmountMeters: 60,
-        ),
-      );
-      if (!mounted) return;
-      _openLobby(offlineCtrl, lockRandomMode: lockRandomMode);
-      return;
-    }
     final pairNumber = _generatePairNumber();
     final controller = WorkerGameController(
       workerBaseUrl: defaultWorkerWsUrl,
@@ -188,26 +156,6 @@ class _HomeScreenState extends State<HomeScreen> {
     const pool = GameMode.values;
     final picked = pool[Random.secure().nextInt(pool.length)];
     await _hostGame(mode: picked, lockRandomMode: true);
-  }
-
-  Future<void> _startSolo({GameMode mode = GameMode.classic}) async {
-    HapticFeedback.lightImpact();
-    await _saveNickname();
-    final controller = SoloBotGameController(
-      playerId: _effectivePlayerId,
-      nickname: _effectiveNickname,
-    );
-    await controller.updateConfig(
-      MatchConfig(
-        mode: mode,
-        headStartSeconds: 15,
-        pingIntervalSeconds: 20,
-        zoneShrinkIntervalSeconds: 30,
-        zoneShrinkAmountMeters: 60,
-      ),
-    );
-    await controller.setRole(_effectivePlayerId, PlayerRole.runner);
-    _openLobby(controller);
   }
 
   Future<void> _editNicknameDialog() async {
@@ -420,48 +368,21 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 22),
 
-          // Primary White Host + Side Solo buttons
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: ElevatedButton(
-                  onPressed: () => _hostGame(),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFF6F4F2),
-                    foregroundColor: const Color(0xFF141110),
-                    padding: const EdgeInsets.symmetric(vertical: 17),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                  ),
-                  child: const Text(
-                    'Host a game',
-                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
-                  ),
-                ),
+          // Primary White Host button (multiplayer only)
+          ElevatedButton(
+            onPressed: () => _hostGame(),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFF6F4F2),
+              foregroundColor: const Color(0xFF141110),
+              padding: const EdgeInsets.symmetric(vertical: 17),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: ElevatedButton.icon(
-                  onPressed: () => _startSolo(),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.white.withValues(alpha: 0.24),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 17),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                  ),
-                  icon: const Icon(Icons.smart_toy_outlined, size: 18),
-                  label: const Text(
-                    'Demo',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                  ),
-                ),
-              ),
-            ],
+            ),
+            child: const Text(
+              'Host a game',
+              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+            ),
           ),
           const SizedBox(height: 10),
           ElevatedButton(
@@ -541,7 +462,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 20),
 
-          // Scram-style utility rows
+          // Scram-style utility row
           _RedUtilityTile(
             icon: Icons.help_outline_rounded,
             label: 'How it works',
@@ -550,12 +471,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 builder: (_) => const HowItWorksScreen(),
               ),
             ),
-          ),
-          const SizedBox(height: 8),
-          _RedUtilityTile(
-            icon: Icons.play_circle_outline_rounded,
-            label: 'Try a demo round',
-            onTap: () => _startSolo(),
           ),
         ],
       ),
@@ -818,7 +733,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
           // Red Radar CTA Card ("Go on. Tag.")
           InkWell(
-            onTap: () => _startSolo(),
+            onTap: () => _hostGame(),
             borderRadius: BorderRadius.circular(24),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(24),

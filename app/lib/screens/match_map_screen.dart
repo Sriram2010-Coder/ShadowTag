@@ -56,7 +56,6 @@ class _MatchMapScreenState extends State<MatchMapScreen>
   String? _lastHandledEvent;
   String? _lastShownError;
   String? _eventToast;
-  bool _showSoloPad = false;
   bool _navigatedToOver = false;
 
   @override
@@ -585,10 +584,6 @@ class _MatchMapScreenState extends State<MatchMapScreen>
             .length;
         final safeTotalRunners = totalRunners == 0 ? 1 : totalRunners;
         final isImposter = state.config.mode == GameMode.imposter;
-
-        final soloCtrl = widget.controller is SoloBotGameController
-            ? widget.controller as SoloBotGameController
-            : null;
         final km = (_distanceMeters / 1000.0).toStringAsFixed(2);
         final kcal = ((_distanceMeters / 1000.0) * 65.0).round();
 
@@ -1077,7 +1072,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                   self.role == PlayerRole.runner) ...[
                 Positioned(
                   right: 12,
-                  bottom: soloCtrl != null ? 426 : 368,
+                  bottom: 368,
                   child: FloatingActionButton.small(
                     heroTag: 'radio_mute_btn',
                     backgroundColor: _radioMuted
@@ -1098,7 +1093,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                 ),
                 Positioned(
                   right: 10,
-                  bottom: soloCtrl != null ? 360 : 302,
+                  bottom: 302,
                   child: Listener(
                     onPointerDown: (_) => _startPtt(self.role),
                     onPointerUp: (_) => _stopPtt(),
@@ -1136,7 +1131,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
 
               Positioned(
                 right: 12,
-                bottom: soloCtrl != null ? 302 : 244,
+                bottom: 244,
                 child: FloatingActionButton.small(
                   heroTag: 'my_location_btn',
                   backgroundColor: ShadowTheme.surfaceElevated,
@@ -1160,7 +1155,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
 
               Positioned(
                 right: 12,
-                bottom: soloCtrl != null ? 248 : 190,
+                bottom: 190,
                 child: FloatingActionButton.small(
                   heroTag: 'map_style_btn',
                   backgroundColor: _satellite
@@ -1176,93 +1171,6 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                   ),
                 ),
               ),
-
-              if (soloCtrl != null)
-                Positioned(
-                  right: 12,
-                  bottom: 190,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      if (_showSoloPad)
-                        Container(
-                          padding: const EdgeInsets.all(6),
-                          margin: const EdgeInsets.only(bottom: 6),
-                          decoration: BoxDecoration(
-                            color: ShadowTheme.glass,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: ShadowTheme.borderBright),
-                          ),
-                          child: Column(
-                            children: [
-                              IconButton(
-                                icon: const Icon(Icons.keyboard_arrow_up),
-                                onPressed: () {
-                                  soloCtrl.nudgeHuman(25, 0);
-                                  final p = soloCtrl.state?.self.lastPosition;
-                                  if (p != null) {
-                                    setState(() => _recordMovement(p.lat, p.lng,
-                                        speedMps: 3.5));
-                                  }
-                                },
-                              ),
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    icon: const Icon(Icons.keyboard_arrow_left),
-                                    onPressed: () {
-                                      soloCtrl.nudgeHuman(0, -25);
-                                      final p =
-                                          soloCtrl.state?.self.lastPosition;
-                                      if (p != null) {
-                                        setState(() => _recordMovement(
-                                            p.lat, p.lng,
-                                            speedMps: 3.5));
-                                      }
-                                    },
-                                  ),
-                                  IconButton(
-                                    icon:
-                                        const Icon(Icons.keyboard_arrow_right),
-                                    onPressed: () {
-                                      soloCtrl.nudgeHuman(0, 25);
-                                      final p =
-                                          soloCtrl.state?.self.lastPosition;
-                                      if (p != null) {
-                                        setState(() => _recordMovement(
-                                            p.lat, p.lng,
-                                            speedMps: 3.5));
-                                      }
-                                    },
-                                  ),
-                                ],
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.keyboard_arrow_down),
-                                onPressed: () {
-                                  soloCtrl.nudgeHuman(-25, 0);
-                                  final p = soloCtrl.state?.self.lastPosition;
-                                  if (p != null) {
-                                    setState(() => _recordMovement(p.lat, p.lng,
-                                        speedMps: 3.5));
-                                  }
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                      FloatingActionButton.small(
-                        heroTag: 'walk_pad',
-                        backgroundColor: ShadowTheme.surfaceElevated,
-                        foregroundColor: Colors.white,
-                        onPressed: () =>
-                            setState(() => _showSoloPad = !_showSoloPad),
-                        child: const Icon(Icons.gamepad_outlined),
-                      ),
-                    ],
-                  ),
-                ),
 
               // Bottom Scram-style Status + Floating Dock
               Positioned(

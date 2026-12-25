@@ -318,22 +318,9 @@ class _LobbyScreenState extends State<LobbyScreen> {
                           ),
                           const SizedBox(height: 18),
                           ElevatedButton.icon(
-                            onPressed: () {
-                              final offlineCtrl = SoloBotGameController(
-                                playerId: 'offline_player',
-                                nickname: 'Shadow',
-                              );
-                              Navigator.of(context).pushReplacement(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => LobbyScreen(
-                                    controller: offlineCtrl,
-                                    lockRandomMode: widget.lockRandomMode,
-                                  ),
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.offline_bolt_rounded),
-                            label: const Text('Play Offline (vs Bots)'),
+                            onPressed: () => Navigator.of(context).pop(),
+                            icon: const Icon(Icons.arrow_back_rounded),
+                            label: const Text('Back to Home'),
                           ),
                         ],
                       ),
@@ -347,9 +334,6 @@ class _LobbyScreenState extends State<LobbyScreen> {
 
         final isHost = state.self.isHost;
         final cfg = state.config;
-        final isSolo = widget.controller is SoloBotGameController;
-        final soloCtrl =
-            isSolo ? widget.controller as SoloBotGameController : null;
 
         return Scaffold(
           appBar: AppBar(
@@ -382,7 +366,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                   ? Builder(
                       builder: (_) {
                         final count = state.players.length;
-                        final canStart = isSolo || count >= 3;
+                        final canStart = count >= 3;
                         final missing = 3 - count;
                         return ElevatedButton(
                           onPressed:
@@ -440,26 +424,25 @@ class _LobbyScreenState extends State<LobbyScreen> {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        if (!isSolo)
-                          InkWell(
-                            onTap: () {
-                              Clipboard.setData(
-                                ClipboardData(text: state.roomCode),
-                              );
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Copied ${state.roomCode}'),
-                                ),
-                              );
-                            },
-                            child: const Text(
-                              'Copy',
-                              style: TextStyle(
-                                color: ShadowTheme.signalRed,
-                                fontWeight: FontWeight.w800,
+                        InkWell(
+                          onTap: () {
+                            Clipboard.setData(
+                              ClipboardData(text: state.roomCode),
+                            );
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Copied ${state.roomCode}'),
                               ),
+                            );
+                          },
+                          child: const Text(
+                            'Copy',
+                            style: TextStyle(
+                              color: ShadowTheme.signalRed,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 6),
@@ -467,7 +450,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          isSolo ? 'SOLO' : state.roomCode,
+                          state.roomCode,
                           style: ShadowTheme.monoFont(
                             size: 36,
                             letterSpacing: 3,
@@ -483,7 +466,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
-                            isSolo ? 'Demo' : (isHost ? 'Hosting' : 'Joined'),
+                            isHost ? 'Hosting' : 'Joined',
                             style: const TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
@@ -671,23 +654,6 @@ class _LobbyScreenState extends State<LobbyScreen> {
                               )
                           : null,
                     ),
-                    if (soloCtrl != null) ...[
-                      const Divider(color: ShadowTheme.border, height: 1),
-                      _RuleStepperRow(
-                        label: 'Bots',
-                        value: '${soloCtrl.botCount} bots',
-                        onMinus: soloCtrl.botCount > 1
-                            ? () => soloCtrl.setBotSettings(
-                                  count: soloCtrl.botCount - 1,
-                                )
-                            : null,
-                        onPlus: soloCtrl.botCount < 5
-                            ? () => soloCtrl.setBotSettings(
-                                  count: soloCtrl.botCount + 1,
-                                )
-                            : null,
-                      ),
-                    ],
                   ],
                 ),
               ),

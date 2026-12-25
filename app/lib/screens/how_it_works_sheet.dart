@@ -20,8 +20,8 @@ class _HowItWorksScreenState extends State<HowItWorksScreen>
   static const _slides = [
     (
       tag: 'STEP 1 · HOST OR JOIN',
-      title: 'Create a room\nor play solo.',
-      body: 'Start a lobby with a 6-letter code, join friends nearby, or practice anytime against bots.',
+      title: 'Create a room\nwith your squad.',
+      body: 'Start a multiplayer lobby with a 6-digit code and invite at least 2 friends to begin.',
     ),
     (
       tag: 'STEP 2 · DRAW THE ZONE',
