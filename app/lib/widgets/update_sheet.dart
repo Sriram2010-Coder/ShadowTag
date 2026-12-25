@@ -49,7 +49,8 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet> {
     } else {
       setState(() {
         _downloading = false;
-        _error = 'Download failed. Try opening GitHub Releases.';
+        _error = UpdateService.lastError ??
+            'Download failed. Try opening GitHub Releases.';
       });
     }
   }

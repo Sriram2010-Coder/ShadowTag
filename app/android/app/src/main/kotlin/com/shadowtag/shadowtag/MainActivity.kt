@@ -174,18 +174,28 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updaterChannelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "getCacheDir" -> {
+                        result.success(cacheDir.absolutePath)
+                    }
                     "installApk" -> {
                         val path = call.argument<String>("path") ?: ""
                         if (path.isEmpty()) {
-                            result.success(false)
+                            result.error("INVALID_PATH", "APK path is empty", null)
                             return@setMethodCallHandler
                         }
                         try {
-                            val file = File(path)
+                            val srcFile = File(path)
+                            val targetFile = if (srcFile.parentFile?.absolutePath == cacheDir.absolutePath) {
+                                srcFile
+                            } else {
+                                File(cacheDir, "shadowtag_update.apk").also { dst ->
+                                    srcFile.copyTo(dst, overwrite = true)
+                                }
+                            }
                             val uri = FileProvider.getUriForFile(
                                 this,
                                 "$packageName.fileprovider",
-                                file
+                                targetFile
                             )
                             val installIntent = Intent(Intent.ACTION_VIEW).apply {
                                 setDataAndType(uri, "application/vnd.android.package-archive")
@@ -194,8 +204,8 @@ class MainActivity : FlutterActivity() {
                             }
                             startActivity(installIntent)
                             result.success(true)
-                        } catch (_: Exception) {
-                            result.success(false)
+                        } catch (e: Exception) {
+                            result.error("INSTALL_FAILED", e.message ?: e.javaClass.simpleName, null)
                         }
                     }
                     else -> result.notImplemented()

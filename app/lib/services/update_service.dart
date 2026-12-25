@@ -102,29 +102,47 @@ class UpdateService {
     }
   }
 
+  static String? lastError;
+
   /// Downloads the APK asset with progress [0..1] and launches Android installer.
   static Future<bool> downloadAndInstall(
     AppReleaseInfo release, {
     required void Function(double progress) onProgress,
   }) async {
+    lastError = null;
     final url = release.apkDownloadUrl;
     if (url == null || url.isEmpty) {
       await openReleasePage(release.htmlUrl);
       return true;
     }
 
-    final client = HttpClient();
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 30);
     try {
-      final req =
-          await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 20));
+      final req = await client
+          .getUrl(Uri.parse(url))
+          .timeout(const Duration(seconds: 30));
+      req.followRedirects = true;
+      req.maxRedirects = 10;
       req.headers.set('User-Agent', 'ShadowTag/$appVersionLabel');
-      final resp = await req.close().timeout(const Duration(seconds: 20));
-      if (resp.statusCode < 200 || resp.statusCode >= 300) return false;
+      final resp = await req.close().timeout(const Duration(seconds: 30));
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        lastError = 'Download failed (HTTP ${resp.statusCode}).';
+        return false;
+      }
+
+      String? cacheDir;
+      try {
+        cacheDir = await _channel.invokeMethod<String>('getCacheDir');
+      } catch (_) {}
+      final baseDir = (cacheDir != null && cacheDir.isNotEmpty)
+          ? cacheDir
+          : Directory.systemTemp.path;
 
       final total = resp.contentLength > 0
           ? resp.contentLength
           : (release.apkSizeBytes ?? 0);
-      final outPath = '${Directory.systemTemp.path}/shadowtag_update.apk';
+      final outPath = '$baseDir/shadowtag_update.apk';
       final file = File(outPath);
       final sink = file.openWrite();
 
@@ -142,8 +160,15 @@ class UpdateService {
       final installed = await _channel.invokeMethod<bool>('installApk', {
         'path': outPath,
       });
+      if (installed != true) {
+        lastError = 'Could not launch Android installer.';
+      }
       return installed ?? false;
-    } catch (_) {
+    } on PlatformException catch (e) {
+      lastError = e.message ?? 'Installer error (${e.code}).';
+      return false;
+    } catch (e) {
+      lastError = 'Download failed: $e';
       return false;
     } finally {
       client.close();
