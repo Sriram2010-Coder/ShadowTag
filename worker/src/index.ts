@@ -1,5 +1,6 @@
 import { handleAuthRequest } from './auth.js';
 import { GameRoom, type Env } from './game_room.js';
+import { SITE_HTML } from './site.js';
 
 export { GameRoom };
 
@@ -8,6 +9,15 @@ const ROOM_WS_REGEX = /^\/room\/([A-Z0-9]{6})\/ws$/i;
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+
+    if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+      return new Response(SITE_HTML, {
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'public, max-age=300',
+        },
+      });
+    }
 
     if (url.pathname === '/health') {
       return Response.json({ ok: true, service: 'shadowtag-worker' });
