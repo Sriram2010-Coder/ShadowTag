@@ -19,24 +19,39 @@ class _HowItWorksScreenState extends State<HowItWorksScreen>
 
   static const _slides = [
     (
-      tag: 'THE ZONE',
-      title: 'The host draws\nthe zone.',
-      body: 'Everyone plays inside it, on real streets. Stray out for 30s and your GPS is exposed.',
+      tag: 'STEP 1 · HOST OR JOIN',
+      title: 'Create a room\nor play solo.',
+      body: 'Start a lobby with a 6-letter code, join friends nearby, or practice anytime against bots.',
     ),
     (
-      tag: 'HEAD START',
-      title: 'Runners scatter\nand hide.',
-      body: 'Hunters wait while the countdown ticks. Runners see teammates—never hunters.',
+      tag: 'STEP 2 · DRAW THE ZONE',
+      title: 'Sketch any real\nstreet boundary.',
+      body: 'Use Circle or Freehand Draw on satellite maps. Stray outside for 30s and your GPS is exposed.',
     ),
     (
-      tag: 'PERIODIC PINGS',
-      title: 'Hunters track\nsnapshots.',
-      body: 'Every cycle, a radar ping reveals runner spots. Between pings, hunters guess.',
+      tag: 'STEP 3 · AUTO TEAMS',
+      title: 'Balanced teams.\n6 game modes.',
+      body: '1 Hunter per 5 Runners automatically. Pick Classic, Outbreak, Imposter, Mr. X, Curfew, or Random.',
     ),
     (
-      tag: 'GETTING TAGGED',
-      title: 'In-person tag.\n5 game modes.',
-      body: 'Classic, Infection, Imposter (silent tags), Mr. X (reverse radar), and Curfew.',
+      tag: 'STEP 4 · HEAD START',
+      title: 'Runners scatter\nand take cover.',
+      body: 'Hunters wait while the countdown ticks. Runners see teammates live—never Hunters.',
+    ),
+    (
+      tag: 'STEP 5 · RADAR PINGS',
+      title: 'Snapshots & items\nshape the chase.',
+      body: 'Every cycle, a ping reveals Runner spots. Use Ghost Cloak, Decoy, or Pulse Scan to outplay.',
+    ),
+    (
+      tag: 'STEP 6 · SHRINK & RADIO',
+      title: 'Zone tightens.\nSquads stay sharp.',
+      body: 'As the match timer drops, the safe zone shrinks inward. Coordinate over your team Walkie-Talkie.',
+    ),
+    (
+      tag: 'STEP 7 · QR TAG TO WIN',
+      title: 'Scan QR or code\nto tag Runners.',
+      body: 'Hunters catch Runners in person and scan their Tag QR—even from the lock screen—to win.',
     ),
   ];
 
@@ -280,7 +295,7 @@ class _HowItWorksScreenState extends State<HowItWorksScreen>
                                                 ),
                                               ),
                                               Text(
-                                                _index >= 2
+                                                _index >= 4
                                                     ? '0:${countdownSec.toString().padLeft(2, '0')}'
                                                     : '—',
                                                 style: const TextStyle(
@@ -527,21 +542,22 @@ class _HowItWorksMapPainter extends CustomPainter {
 
     // 5. Animated players (scatter on slide 1, ping wave on slide 2, tag on slide 3)
     if (slideIndex >= 1) {
-      final scatterT = slideIndex == 1
+      final scatterT = slideIndex == 3
           ? Curves.easeOutCubic.transform(slideT.clamp(0.0, 1.0))
-          : 1.0;
+          : (slideIndex < 3 ? 0.35 : 1.0);
+      final shrinkScale = slideIndex == 5 ? (1.0 - slideT * 0.28) : 1.0;
 
       final players = [
         ('You', const Offset(0.55, 0.72), Colors.white, false),
         ('Maya', const Offset(-0.62, -0.45), Colors.white, false),
         ('Priya', const Offset(-0.42, 0.65), Colors.white, false),
         (
-          slideIndex == 3 && slideT > 0.45 ? 'Kai tagged' : 'Kai',
+          slideIndex == 6 && slideT > 0.40 ? 'Kai tagged' : 'Kai',
           const Offset(0.68, -0.35),
-          slideIndex == 3 && slideT > 0.45
+          slideIndex == 6 && slideT > 0.40
               ? ShadowTheme.signalRed
               : Colors.white,
-          slideIndex == 3 && slideT > 0.45,
+          slideIndex == 6 && slideT > 0.40,
         ),
       ];
 
@@ -551,12 +567,12 @@ class _HowItWorksMapPainter extends CustomPainter {
           math.cos(loopT * 2 * math.pi + dir.dy * 4) * 5,
         );
         final pos = center +
-            Offset(dir.dx * baseRadius * 0.85 * scatterT,
-                dir.dy * baseRadius * 0.85 * scatterT) +
+            Offset(dir.dx * baseRadius * 0.85 * scatterT * shrinkScale,
+                dir.dy * baseRadius * 0.85 * scatterT * shrinkScale) +
             wobble;
 
-        // Ping expanding pulse ring on slide 2
-        if (slideIndex == 2) {
+        // Ping expanding pulse ring on slide 4 (Radar Pings)
+        if (slideIndex == 4) {
           final pingR = 10 + (loopT * 52);
           final alpha = (1.0 - loopT).clamp(0.0, 1.0) * 0.75;
           canvas.drawCircle(
