@@ -457,7 +457,8 @@ export class GameRoom {
       const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
       [playerList[i], playerList[j]] = [playerList[j], playerList[i]];
     }
-    const hunterCount = computeHunterCount(playerList.length);
+    // 1-5 players: 1 Hunter; 6-10 players: 2 Hunters; +1 Hunter every 5 players.
+    const hunterCount = Math.max(1, Math.ceil(playerList.length / 5));
 
     playerList.forEach((player, idx) => {
       player.role = idx < hunterCount ? 'hunter' : 'runner';
@@ -1022,15 +1023,6 @@ export class GameRoom {
       // Ignore closed socket.
     }
   }
-}
-
-export function computeHunterCount(totalPlayers: number): number {
-  let hunters = Math.max(1, Math.ceil(totalPlayers / 5));
-  // Ensure at least 2 Hunters for every 5 Runners while keeping the old baseline rule.
-  while (Math.floor((totalPlayers - hunters) / 5) * 2 > hunters) {
-    hunters++;
-  }
-  return hunters;
 }
 
 function clamp(val: number, min: number, max: number): number {

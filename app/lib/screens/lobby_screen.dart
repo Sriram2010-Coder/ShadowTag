@@ -793,10 +793,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                     () {
                       final total = state.players.length;
                       if (total <= 1) return '1 ready · Random on start';
-                      var h = (total / 5).ceil();
-                      while (((total - h) ~/ 5) * 2 > h) {
-                        h++;
-                      }
+                      final h = (total / 5).ceil();
                       final r = total - h;
                       return '$total ready · $h ${h == 1 ? "Hunter" : "Hunters"} · $r ${r == 1 ? "Runner" : "Runners"}';
                     }(),

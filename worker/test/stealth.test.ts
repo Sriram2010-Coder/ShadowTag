@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { computeHunterCount, GameRoom } from '../src/game_room.js';
+import { GameRoom } from '../src/game_room.js';
 import { buildClientRoomView } from '../src/stealth.js';
 import {
   createInitialItems,
@@ -512,14 +512,7 @@ describe('GameRoom Durable Object WebSocket & Alarm integration', () => {
     expect(hunterWs.getMessages()).toHaveLength(1);
   });
 
-  it('assigns 2 Hunters per 5 Runners while keeping the old baseline rule', async () => {
-    expect(computeHunterCount(3)).toBe(1);
-    expect(computeHunterCount(5)).toBe(1);
-    expect(computeHunterCount(6)).toBe(2);
-    expect(computeHunterCount(7)).toBe(2); // 2 Hunters, 5 Runners
-    expect(computeHunterCount(14)).toBe(4); // 4 Hunters, 10 Runners
-    expect(computeHunterCount(21)).toBe(6); // 6 Hunters, 15 Runners
-
+  it('assigns 1 Hunter for 1-5 players, 2 for 6-10, and +1 every 5 players', async () => {
     const mockDo = makeMockDurableObjectState();
     const room = new GameRoom(mockDo.ctx, {} as never);
     const sockets = Array.from({ length: 6 }, () => makeMockSocket());
