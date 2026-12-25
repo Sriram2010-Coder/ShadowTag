@@ -1,13 +1,16 @@
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config.dart';
 import '../models/game_models.dart';
 import '../services/auth_service.dart';
 import '../services/game_engine.dart';
+import '../services/local_game_server.dart';
 import '../services/stats_service.dart';
 import '../services/update_service.dart';
 import '../theme/shadow_theme.dart';
@@ -35,6 +38,7 @@ class _HomeScreenState extends State<HomeScreen> {
   AgentStats _stats = const AgentStats();
   AuthAccount? _account;
   bool _fitnessEnabled = false;
+  bool _offlineLan = false;
   int _tab = 0;
 
   @override
@@ -108,6 +112,17 @@ class _HomeScreenState extends State<HomeScreen> {
     return 'Rookie';
   }
 
+  Future<bool> _hasInternet() async {
+    try {
+      final host = Uri.parse(workerHttpBaseUrl).host;
+      final res = await InternetAddress.lookup(host)
+          .timeout(const Duration(milliseconds: 1400));
+      return res.isNotEmpty && res.first.rawAddress.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _hostGame({
     GameMode mode = GameMode.classic,
     bool lockRandomMode = false,
@@ -115,6 +130,51 @@ class _HomeScreenState extends State<HomeScreen> {
     HapticFeedback.lightImpact();
     await _saveNickname();
     final pairNumber = _generatePairNumber();
+
+    var useOffline = _offlineLan;
+    if (!useOffline) {
+      final online = await _hasInternet();
+      if (!online) {
+        useOffline = true;
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'No internet — hosting Offline LAN room. Share your hotspot or Wi-Fi.',
+              ),
+            ),
+          );
+        }
+      }
+    }
+
+    if (useOffline) {
+      final server = await LocalGameServer.start(
+        roomCode: pairNumber,
+        hostName: _effectiveNickname,
+      );
+      final controller = WorkerGameController(
+        workerBaseUrl: server.wsBaseUrl,
+        roomCode: pairNumber,
+        playerId: _effectivePlayerId,
+        nickname: _effectiveNickname,
+        initialRole: PlayerRole.hunter,
+        isOfflineLan: true,
+        lanEndpointLabel: server.endpointLabel,
+        lanJoinUri: server.joinUri,
+        onDispose: server.dispose,
+      );
+      controller.updateConfig(
+        MatchConfig(mode: mode, isRandomMode: lockRandomMode),
+      );
+      if (!mounted) {
+        controller.dispose();
+        return;
+      }
+      _openLobby(controller, lockRandomMode: lockRandomMode);
+      return;
+    }
+
     final controller = WorkerGameController(
       workerBaseUrl: defaultWorkerWsUrl,
       roomCode: pairNumber,
@@ -125,12 +185,16 @@ class _HomeScreenState extends State<HomeScreen> {
     controller.updateConfig(
       MatchConfig(mode: mode, isRandomMode: lockRandomMode),
     );
+    if (!mounted) {
+      controller.dispose();
+      return;
+    }
     _openLobby(controller, lockRandomMode: lockRandomMode);
   }
 
   Future<void> _showJoinSheet() async {
     HapticFeedback.selectionClick();
-    final code = await showModalBottomSheet<String>(
+    final result = await showModalBottomSheet<_JoinTarget>(
       context: context,
       isScrollControlled: true,
       backgroundColor: ShadowTheme.surface,
@@ -139,14 +203,16 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       builder: (_) => const _JoinCodeSheet(),
     );
-    if (code == null || !RegExp(r'^\d{6}$').hasMatch(code)) return;
+    if (result == null) return;
     await _saveNickname();
     final controller = WorkerGameController(
-      workerBaseUrl: defaultWorkerWsUrl,
-      roomCode: code,
+      workerBaseUrl: result.isOffline ? result.wsBaseUrl : defaultWorkerWsUrl,
+      roomCode: result.roomCode,
       playerId: _effectivePlayerId,
       nickname: _effectiveNickname,
       initialRole: PlayerRole.runner,
+      isOfflineLan: result.isOffline,
+      lanEndpointLabel: result.endpointLabel,
     );
     _openLobby(controller);
   }
@@ -366,7 +432,103 @@ class _HomeScreenState extends State<HomeScreen> {
               height: 1.3,
             ),
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: 18),
+
+          // Online / Offline LAN segmented selector
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.22),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _offlineLan = false);
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      padding: const EdgeInsets.symmetric(vertical: 9),
+                      decoration: BoxDecoration(
+                        color: !_offlineLan
+                            ? Colors.white.withValues(alpha: 0.95)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.public_rounded,
+                            size: 15,
+                            color: !_offlineLan
+                                ? const Color(0xFF141110)
+                                : Colors.white70,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Online',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                              color: !_offlineLan
+                                  ? const Color(0xFF141110)
+                                  : Colors.white70,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _offlineLan = true);
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      padding: const EdgeInsets.symmetric(vertical: 9),
+                      decoration: BoxDecoration(
+                        color: _offlineLan
+                            ? Colors.white.withValues(alpha: 0.95)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.wifi_tethering_rounded,
+                            size: 15,
+                            color: _offlineLan
+                                ? const Color(0xFF141110)
+                                : Colors.white70,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Offline LAN',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                              color: _offlineLan
+                                  ? const Color(0xFF141110)
+                                  : Colors.white70,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
 
           // Primary White Host button (multiplayer only)
           ElevatedButton(
@@ -379,9 +541,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 borderRadius: BorderRadius.circular(18),
               ),
             ),
-            child: const Text(
-              'Host a game',
-              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+            child: Text(
+              _offlineLan ? 'Host offline game' : 'Host a game',
+              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
             ),
           ),
           const SizedBox(height: 10),
@@ -1172,6 +1334,20 @@ class _RandomModeCardState extends State<_RandomModeCard>
   }
 }
 
+class _JoinTarget {
+  final String roomCode;
+  final bool isOffline;
+  final String wsBaseUrl;
+  final String? endpointLabel;
+
+  const _JoinTarget({
+    required this.roomCode,
+    this.isOffline = false,
+    this.wsBaseUrl = defaultWorkerWsUrl,
+    this.endpointLabel,
+  });
+}
+
 class _JoinCodeSheet extends StatefulWidget {
   const _JoinCodeSheet();
 
@@ -1181,53 +1357,310 @@ class _JoinCodeSheet extends StatefulWidget {
 
 class _JoinCodeSheetState extends State<_JoinCodeSheet> {
   final _ctrl = TextEditingController();
+  final _ipCtrl = TextEditingController();
+  final _discovery = LocalGameDiscovery();
+  bool _showManualIp = false;
+  String? _lanError;
+
+  @override
+  void initState() {
+    super.initState();
+    _discovery.addListener(_onDiscoveryChanged);
+    _discovery.start();
+  }
+
+  void _onDiscoveryChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void dispose() {
+    _discovery.removeListener(_onDiscoveryChanged);
+    _discovery.dispose();
     _ctrl.dispose();
+    _ipCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _scanHostQr() async {
+    final parsed = await showModalBottomSheet<({String ip, int port, String code})>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: ShadowTheme.bg,
+      builder: (_) => const _LanQrScanSheet(),
+    );
+    if (parsed == null || !mounted) return;
+    Navigator.of(context).pop(
+      _JoinTarget(
+        roomCode: parsed.code,
+        isOffline: true,
+        wsBaseUrl: 'ws://${parsed.ip}:${parsed.port}',
+        endpointLabel: '${parsed.ip}:${parsed.port}',
+      ),
+    );
+  }
+
+  void _submit() {
+    final code = _ctrl.text.trim().toUpperCase();
+    if (!RegExp(r'^[A-Z0-9]{6}$').hasMatch(code)) {
+      setState(() => _lanError = 'Enter a 6-digit game code.');
+      return;
+    }
+    if (_showManualIp && _ipCtrl.text.trim().isNotEmpty) {
+      final rawHost = _ipCtrl.text.trim();
+      final parts = rawHost.split(':');
+      final ip = parts[0].trim();
+      final port = parts.length > 1
+          ? (int.tryParse(parts[1].trim()) ?? defaultLanPort)
+          : defaultLanPort;
+      Navigator.of(context).pop(
+        _JoinTarget(
+          roomCode: code,
+          isOffline: true,
+          wsBaseUrl: 'ws://$ip:$port',
+          endpointLabel: '$ip:$port',
+        ),
+      );
+      return;
+    }
+    Navigator.of(context).pop(_JoinTarget(roomCode: code));
   }
 
   @override
   Widget build(BuildContext context) {
+    final nearby = _discovery.games;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         22,
-        22,
+        20,
         22,
         22 + MediaQuery.of(context).viewInsets.bottom,
       ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Join a game',
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _scanHostQr,
+                  icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+                  label: const Text('Scan QR'),
+                ),
+              ],
+            ),
+            if (nearby.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              const Text(
+                'NEARBY OFFLINE GAMES',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.1,
+                  color: ShadowTheme.runnerAccent,
+                ),
+              ),
+              const SizedBox(height: 6),
+              for (final g in nearby) ...[
+                Material(
+                  color: ShadowTheme.surfaceElevated,
+                  borderRadius: BorderRadius.circular(14),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => Navigator.of(context).pop(
+                      _JoinTarget(
+                        roomCode: g.roomCode,
+                        isOffline: true,
+                        wsBaseUrl: g.wsBaseUrl,
+                        endpointLabel: g.endpointLabel,
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.wifi_tethering_rounded,
+                            color: ShadowTheme.runnerAccent,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  "${g.hostName}'s room · ${g.roomCode}",
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                Text(
+                                  '${g.playerCount} player${g.playerCount == 1 ? '' : 's'} · ${g.endpointLabel}',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: ShadowTheme.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(
+                            Icons.chevron_right_rounded,
+                            color: ShadowTheme.textSecondary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              const Divider(color: ShadowTheme.border, height: 18),
+            ] else ...[
+              const SizedBox(height: 6),
+              const Text(
+                'Searching Wi-Fi / hotspot for nearby offline games...',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: ShadowTheme.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            TextField(
+              controller: _ctrl,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              maxLength: 6,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 8,
+              ),
+              onChanged: (_) {
+                if (_lanError != null) setState(() => _lanError = null);
+              },
+              decoration: const InputDecoration(
+                hintText: '000000',
+                counterText: '',
+              ),
+            ),
+            if (_showManualIp) ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _ipCtrl,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'Host IP (Offline LAN)',
+                  hintText: '192.168.43.1:8787',
+                ),
+              ),
+            ],
+            if (_lanError != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _lanError!,
+                style: const TextStyle(
+                  color: ShadowTheme.signalRed,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () =>
+                    setState(() => _showManualIp = !_showManualIp),
+                child: Text(
+                  _showManualIp ? 'Hide LAN IP' : 'Enter offline LAN IP manually',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: ShadowTheme.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            ElevatedButton(
+              onPressed: _submit,
+              child: const Text('Join lobby'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LanQrScanSheet extends StatefulWidget {
+  const _LanQrScanSheet();
+
+  @override
+  State<_LanQrScanSheet> createState() => _LanQrScanSheetState();
+}
+
+class _LanQrScanSheetState extends State<_LanQrScanSheet> {
+  bool _handled = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: MediaQuery.of(context).size.height * 0.62,
       child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
-            'Join with a code',
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _ctrl,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            maxLength: 6,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 28,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 8,
-            ),
-            decoration: const InputDecoration(
-              hintText: '000000',
-              counterText: '',
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Scan Offline Host QR',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 14),
-          ElevatedButton(
-            onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
-            child: const Text('Join lobby'),
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: MobileScanner(
+                onDetect: (capture) {
+                  if (_handled) return;
+                  for (final barcode in capture.barcodes) {
+                    final raw = barcode.rawValue;
+                    if (raw == null) continue;
+                    final parsed = DiscoveredLanGame.parseJoinUri(raw);
+                    if (parsed != null) {
+                      _handled = true;
+                      Navigator.of(context).pop(parsed);
+                      return;
+                    }
+                  }
+                },
+              ),
+            ),
           ),
+          const SizedBox(height: 16),
         ],
       ),
     );

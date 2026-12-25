@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../models/game_models.dart';
 import '../services/game_engine.dart';
@@ -334,6 +335,10 @@ class _LobbyScreenState extends State<LobbyScreen> {
 
         final isHost = state.self.isHost;
         final cfg = state.config;
+        final workerCtrl = widget.controller is WorkerGameController
+            ? widget.controller as WorkerGameController
+            : null;
+        final isOfflineLan = workerCtrl?.isOfflineLan ?? false;
 
         return Scaffold(
           appBar: AppBar(
@@ -456,26 +461,149 @@ class _LobbyScreenState extends State<LobbyScreen> {
                             letterSpacing: 3,
                           ),
                         ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: ShadowTheme.signalRedSoft,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            isHost ? 'Hosting' : 'Joined',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: ShadowTheme.signalRed,
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (isOfflineLan) ...[
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: ShadowTheme.runnerAccent
+                                      .withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: const Text(
+                                  'Offline LAN',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: ShadowTheme.runnerAccent,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: ShadowTheme.signalRedSoft,
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                isHost ? 'Hosting' : 'Joined',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: ShadowTheme.signalRed,
+                                ),
+                              ),
                             ),
-                          ),
+                          ],
                         ),
                       ],
                     ),
+                    if (isOfflineLan) ...[
+                      const SizedBox(height: 12),
+                      const Divider(color: ShadowTheme.border, height: 1),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.wifi_tethering_rounded,
+                            size: 18,
+                            color: ShadowTheme.runnerAccent,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  workerCtrl?.lanEndpointLabel ?? 'Local Hotspot',
+                                  style: ShadowTheme.monoFont(size: 13),
+                                ),
+                                const Text(
+                                  'Share hotspot or Wi-Fi — no internet needed',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: ShadowTheme.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (workerCtrl?.lanJoinUri != null)
+                            TextButton.icon(
+                              onPressed: () {
+                                showDialog<void>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    backgroundColor: ShadowTheme.surface,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(24),
+                                      side: const BorderSide(
+                                        color: ShadowTheme.border,
+                                      ),
+                                    ),
+                                    title: const Text(
+                                      'Scan to join offline',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                    content: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.all(14),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white,
+                                            borderRadius:
+                                                BorderRadius.circular(18),
+                                          ),
+                                          child: QrImageView(
+                                            data: workerCtrl!.lanJoinUri!,
+                                            size: 210,
+                                            backgroundColor: Colors.white,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          'Code ${state.roomCode} · ${workerCtrl.lanEndpointLabel ?? ''}',
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            color: ShadowTheme.textSecondary,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.of(ctx).pop(),
+                                        child: const Text('Close'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                              icon: const Icon(
+                                Icons.qr_code_2_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Join QR'),
+                            ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
