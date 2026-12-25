@@ -368,7 +368,7 @@ class TacticalPanel extends StatelessWidget {
       decoration: BoxDecoration(
         color: ShadowTheme.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: ShadowTheme.border),
+        border: Border.all(color: accentColor),
       ),
       child: child,
     );
@@ -410,5 +410,6 @@ class RadarRingPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant RadarRingPainter oldDelegate) =>
+      oldDelegate.color != color;
 }

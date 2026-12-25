@@ -26,11 +26,35 @@ class MatchOverScreen extends StatefulWidget {
 class _MatchOverScreenState extends State<MatchOverScreen> {
   bool _fitnessEnabled = false;
   bool _savedToHealthConnect = false;
+  bool _handedOffToLobby = false;
 
   @override
   void initState() {
     super.initState();
+    widget.controller.addListener(_onStateChanged);
     _recordStats();
+  }
+
+  void _onStateChanged() {
+    if (!mounted || _handedOffToLobby) return;
+    final state = widget.controller.state;
+    if (state != null && state.phase == RoomPhase.lobby) {
+      _handedOffToLobby = true;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => LobbyScreen(controller: widget.controller),
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onStateChanged);
+    if (!_handedOffToLobby) {
+      widget.controller.dispose();
+    }
+    super.dispose();
   }
 
   Future<void> _recordStats() async {
@@ -38,10 +62,11 @@ class _MatchOverScreenState extends State<MatchOverScreen> {
     if (mounted) setState(() => _fitnessEnabled = fitness);
 
     final state = widget.controller.state;
-    if (state == null) return;
+    if (state == null || state.winner == null) return;
     final huntersWon = state.winner == 'hunters';
-    final selfWasHunter = state.self.role == PlayerRole.hunter;
-    final won = (huntersWon && selfWasHunter) || (!huntersWon && !selfWasHunter);
+    final selfRole = state.self.role;
+    final won = (huntersWon && selfRole == PlayerRole.hunter) ||
+        (!huntersWon && selfRole == PlayerRole.runner);
     await StatsService.recordMatch(
       won: won,
       survivalSeconds: state.matchDurationSeconds ?? 0,
@@ -226,9 +251,11 @@ class _MatchOverScreenState extends State<MatchOverScreen> {
                     const SizedBox(height: 16),
                   ],
 
-                  if (state?.self.isHost ?? true)
+                  if (state?.self.isHost ?? false)
                     ElevatedButton.icon(
                       onPressed: () async {
+                        if (_handedOffToLobby) return;
+                        _handedOffToLobby = true;
                         await widget.controller.playAgain();
                         if (!context.mounted) return;
                         Navigator.of(context).pushReplacement(
@@ -244,7 +271,6 @@ class _MatchOverScreenState extends State<MatchOverScreen> {
                   const SizedBox(height: 10),
                   OutlinedButton(
                     onPressed: () {
-                      widget.controller.dispose();
                       Navigator.of(context).popUntil((route) => route.isFirst);
                     },
                     style: OutlinedButton.styleFrom(

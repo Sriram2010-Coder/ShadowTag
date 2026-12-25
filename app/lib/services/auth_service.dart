@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -91,18 +92,45 @@ class AuthService {
   }) async {
     final accounts = await _loadLocalAccounts();
     final key = email.trim().toLowerCase();
+    final existing = accounts[key] is Map<String, dynamic>
+        ? accounts[key] as Map<String, dynamic>
+        : <String, dynamic>{};
     final salt = _randomHex(16);
-    final rec = recoveryCode ?? _generateRecoveryCode();
-    final recSalt = _randomHex(16);
-    accounts[key] = {
+    final updated = <String, dynamic>{
+      ...existing,
       'id': id,
       'email': key,
       'nickname': nickname.trim().isEmpty ? 'Shadow' : nickname.trim(),
       'passSalt': salt,
       'passHash': _hashSecret(password, salt),
-      'recSalt': recSalt,
-      'recHash': _hashSecret(_normalizeCode(rec), recSalt),
     };
+    if (recoveryCode != null && recoveryCode.isNotEmpty) {
+      final recSalt = _randomHex(16);
+      updated['recSalt'] = recSalt;
+      updated['recHash'] = _hashSecret(_normalizeCode(recoveryCode), recSalt);
+    }
+    accounts[key] = updated;
+    await _saveLocalAccounts(accounts);
+  }
+
+  static Future<void> _cacheLocalRecoveryCode({
+    required String id,
+    required String email,
+    required String nickname,
+    required String recoveryCode,
+  }) async {
+    final accounts = await _loadLocalAccounts();
+    final key = email.trim().toLowerCase();
+    final existing = accounts[key] is Map<String, dynamic>
+        ? accounts[key] as Map<String, dynamic>
+        : <String, dynamic>{};
+    final recSalt = _randomHex(16);
+    existing['id'] = id;
+    existing['email'] = key;
+    existing['nickname'] = nickname;
+    existing['recSalt'] = recSalt;
+    existing['recHash'] = _hashSecret(_normalizeCode(recoveryCode), recSalt);
+    accounts[key] = existing;
     await _saveLocalAccounts(accounts);
   }
 
@@ -112,7 +140,12 @@ class AuthService {
     final email = prefs.getString(_kEmail);
     final id = prefs.getString(_kUserId);
     final nickname = prefs.getString(_kNickname) ?? 'Shadow';
-    if (token == null || token.isEmpty || email == null || id == null) {
+    if (token == null ||
+        token.isEmpty ||
+        email == null ||
+        email.isEmpty ||
+        id == null ||
+        id.isEmpty) {
       return null;
     }
     return AuthAccount(id: id, email: email, nickname: nickname, token: token);
@@ -162,13 +195,13 @@ class AuthService {
       await _cacheLocalCredentials(
         id: online.account!.id,
         email: cleanEmail,
-        nickname: cleanNick,
+        nickname: online.account!.nickname,
         password: password,
         recoveryCode: online.recoveryCode,
       );
       return online;
     }
-    if (online.error != 'Connection error') {
+    if (online.error != 'Network unreachable') {
       return online;
     }
 
@@ -225,7 +258,7 @@ class AuthService {
       );
       return online;
     }
-    if (online.error != 'Connection error') {
+    if (online.error != 'Network unreachable') {
       return online;
     }
 
@@ -284,7 +317,7 @@ class AuthService {
       );
       return online;
     }
-    if (online.error != 'Connection error') {
+    if (online.error != 'Network unreachable') {
       return online;
     }
 
@@ -331,24 +364,35 @@ class AuthService {
         );
         if (res.$1 >= 200 && res.$1 < 300) {
           final code = res.$2['recoveryCode'] as String?;
-          return (code != null && code.isNotEmpty, code, null);
+          if (code != null && code.isNotEmpty) {
+            await _cacheLocalRecoveryCode(
+              id: session.id,
+              email: session.email,
+              nickname: session.nickname,
+              recoveryCode: code,
+            );
+            return (true, code, null);
+          }
+          return (false, null, 'Server returned an empty recovery key.');
         }
-      } catch (_) {}
+        return (
+          false,
+          null,
+          res.$2['error'] as String? ?? 'Could not rotate recovery key (HTTP ${res.$1}).',
+        );
+      } catch (_) {
+        return (false, null, 'Could not reach server to rotate recovery key.');
+      }
     }
 
-    // Offline recovery code rotation
-    final accounts = await _loadLocalAccounts();
-    final key = session.email.trim().toLowerCase();
-    final existing = (accounts[key] as Map<String, dynamic>?) ?? <String, dynamic>{};
+    // Offline-only account local recovery key rotation.
     final code = _generateRecoveryCode();
-    final recSalt = _randomHex(16);
-    existing['id'] = session.id;
-    existing['email'] = key;
-    existing['nickname'] = session.nickname;
-    existing['recSalt'] = recSalt;
-    existing['recHash'] = _hashSecret(_normalizeCode(code), recSalt);
-    accounts[key] = existing;
-    await _saveLocalAccounts(accounts);
+    await _cacheLocalRecoveryCode(
+      id: session.id,
+      email: session.email,
+      nickname: session.nickname,
+      recoveryCode: code,
+    );
     return (true, code, null);
   }
 
@@ -379,8 +423,14 @@ class AuthService {
         ok: false,
         error: res.$2['error'] as String? ?? 'Request failed',
       );
-    } catch (e) {
-      return const AuthResult(ok: false, error: 'Connection error');
+    } on SocketException {
+      return const AuthResult(ok: false, error: 'Network unreachable');
+    } on TimeoutException {
+      return const AuthResult(ok: false, error: 'Network unreachable');
+    } on HttpException {
+      return const AuthResult(ok: false, error: 'Network unreachable');
+    } catch (_) {
+      return const AuthResult(ok: false, error: 'Unexpected server response.');
     }
   }
 
@@ -395,12 +445,16 @@ class AuthService {
     await prefs.remove(_kToken);
     await prefs.remove(_kEmail);
     await prefs.remove(_kUserId);
+    // Reset account-scoped stats/fitness so a subsequent sign-in never inherits them.
+    await StatsService.resetStats();
+    await prefs.remove('shadowtag_fitness_unlocked');
+    await prefs.remove('shadowtag_fitness_enabled');
   }
 
-  /// Syncs local stats & nickname with the user's account when online; keeps local when offline.
+  /// Syncs local stats & nickname with the user's account when online.
   static Future<bool> syncNow() async {
     final session = await loadSession();
-    if (session == null || session.token.startsWith('offline_')) return true;
+    if (session == null || session.token.startsWith('offline_')) return false;
     try {
       final prefs = await SharedPreferences.getInstance();
       final stats = await StatsService.load();
@@ -435,8 +489,15 @@ class AuthService {
         }
         return true;
       }
-    } catch (_) {}
-    return true;
+      if (res.$1 == 401) {
+        await prefs.remove(_kToken);
+        await prefs.remove(_kEmail);
+        await prefs.remove(_kUserId);
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
   }
 
   static Future<(int, Map<String, dynamic>)> _sendJson(

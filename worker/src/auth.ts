@@ -196,23 +196,30 @@ export async function handleAuthRequest(
   }
 
   if (path === '/auth/signup' && request.method === 'POST') {
-    let body: { email?: string; password?: string; nickname?: string };
+    let body: { email?: unknown; password?: unknown; nickname?: unknown };
     try {
-      body = (await request.json()) as typeof body;
+      const parsed: unknown = await request.json();
+      if (!parsed || typeof parsed !== 'object') {
+        return jsonResponse({ error: 'Invalid JSON' }, 400);
+      }
+      body = parsed as typeof body;
     } catch {
       return jsonResponse({ error: 'Invalid JSON' }, 400);
     }
 
-    const email = (body.email ?? '').trim().toLowerCase();
-    const password = body.password ?? '';
-    const nickname = (body.nickname ?? '').trim().slice(0, 20) || 'Shadow';
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const nickname =
+      typeof body.nickname === 'string' && body.nickname.trim()
+        ? body.nickname.trim().slice(0, 20)
+        : 'Shadow';
 
-    if (!email || !email.includes('@')) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
       return jsonResponse({ error: 'Enter a valid email address.' }, 400);
     }
-    if (password.length < 6) {
+    if (password.length < 6 || password.length > 128) {
       return jsonResponse(
-        { error: 'Password must be at least 6 characters.' },
+        { error: 'Password must be between 6 and 128 characters.' },
         400,
       );
     }
@@ -234,20 +241,28 @@ export async function handleAuthRequest(
     const recHash = await hashPassword(normalizeRecoveryCode(recoveryCode));
 
     await ensureRecoveryTable(env.DB);
-    await env.DB.batch([
-      env.DB.prepare(
-        'INSERT INTO users (id, email, nickname, password_hash, password_salt, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      ).bind(userId, email, nickname, hashHex, saltHex, now),
-      env.DB.prepare(
-        'INSERT INTO user_stats (user_id, updated_at) VALUES (?, ?)',
-      ).bind(userId, now),
-      env.DB.prepare(
-        'INSERT INTO recovery_codes (user_id, code_hash, code_salt, updated_at) VALUES (?, ?, ?, ?)',
-      ).bind(userId, recHash.hashHex, recHash.saltHex, now),
-      env.DB.prepare(
-        'INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
-      ).bind(token, userId, now, now + SESSION_TTL_MS),
-    ]);
+    try {
+      await env.DB.batch([
+        env.DB.prepare(
+          'INSERT INTO users (id, email, nickname, password_hash, password_salt, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+        ).bind(userId, email, nickname, hashHex, saltHex, now),
+        env.DB.prepare(
+          'INSERT INTO user_stats (user_id, updated_at) VALUES (?, ?)',
+        ).bind(userId, now),
+        env.DB.prepare(
+          'INSERT INTO recovery_codes (user_id, code_hash, code_salt, updated_at) VALUES (?, ?, ?, ?)',
+        ).bind(userId, recHash.hashHex, recHash.saltHex, now),
+        env.DB.prepare(
+          'INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
+        ).bind(token, userId, now, now + SESSION_TTL_MS),
+      ]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('UNIQUE constraint failed')) {
+        return jsonResponse({ error: 'Email already registered.' }, 409);
+      }
+      throw err;
+    }
 
     return jsonResponse(
       {
@@ -261,15 +276,22 @@ export async function handleAuthRequest(
   }
 
   if (path === '/auth/login' && request.method === 'POST') {
-    let body: { email?: string; password?: string };
+    let body: { email?: unknown; password?: unknown };
     try {
-      body = (await request.json()) as typeof body;
+      const parsed: unknown = await request.json();
+      if (!parsed || typeof parsed !== 'object') {
+        return jsonResponse({ error: 'Invalid JSON' }, 400);
+      }
+      body = parsed as typeof body;
     } catch {
       return jsonResponse({ error: 'Invalid JSON' }, 400);
     }
 
-    const email = (body.email ?? '').trim().toLowerCase();
-    const password = body.password ?? '';
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!email || !password || password.length > 128) {
+      return jsonResponse({ error: 'Invalid email or password.' }, 401);
+    }
 
     const user = await env.DB.prepare(
       'SELECT id, email, nickname, password_hash, password_salt FROM users WHERE email = ?',
@@ -329,18 +351,24 @@ export async function handleAuthRequest(
   }
 
   if (path === '/auth/reset-password' && request.method === 'POST') {
-    let body: { email?: string; recoveryCode?: string; newPassword?: string };
+    let body: { email?: unknown; recoveryCode?: unknown; newPassword?: unknown };
     try {
-      body = (await request.json()) as typeof body;
+      const parsed: unknown = await request.json();
+      if (!parsed || typeof parsed !== 'object') {
+        return jsonResponse({ error: 'Invalid JSON' }, 400);
+      }
+      body = parsed as typeof body;
     } catch {
       return jsonResponse({ error: 'Invalid JSON' }, 400);
     }
 
-    const email = (body.email ?? '').trim().toLowerCase();
-    const normalizedCode = normalizeRecoveryCode(body.recoveryCode ?? '');
-    const newPassword = body.newPassword ?? '';
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const normalizedCode = normalizeRecoveryCode(
+      typeof body.recoveryCode === 'string' ? body.recoveryCode : '',
+    );
+    const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
 
-    if (!email || !email.includes('@')) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
       return jsonResponse({ error: 'Enter a valid email address.' }, 400);
     }
     if (normalizedCode.length !== 8) {
@@ -349,9 +377,9 @@ export async function handleAuthRequest(
         400,
       );
     }
-    if (newPassword.length < 6) {
+    if (newPassword.length < 6 || newPassword.length > 128) {
       return jsonResponse(
-        { error: 'New password must be at least 6 characters.' },
+        { error: 'New password must be between 6 and 128 characters.' },
         400,
       );
     }
@@ -388,18 +416,22 @@ export async function handleAuthRequest(
     );
     const token = generateToken();
 
-    await env.DB.batch([
+    // Atomic compare-and-swap on code_hash prevents concurrent replay of the same key.
+    const results = await env.DB.batch([
+      env.DB.prepare(
+        'UPDATE recovery_codes SET code_hash = ?, code_salt = ?, updated_at = ? WHERE user_id = ? AND code_hash = ?',
+      ).bind(nextRecHash.hashHex, nextRecHash.saltHex, now, user.id, recRow.code_hash),
       env.DB.prepare(
         'UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?',
       ).bind(nextPass.hashHex, nextPass.saltHex, user.id),
-      env.DB.prepare(
-        'UPDATE recovery_codes SET code_hash = ?, code_salt = ?, updated_at = ? WHERE user_id = ?',
-      ).bind(nextRecHash.hashHex, nextRecHash.saltHex, now, user.id),
       env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
       env.DB.prepare(
         'INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
       ).bind(token, user.id, now, now + SESSION_TTL_MS),
     ]);
+    if ((results[0]?.meta?.changes ?? 0) === 0) {
+      return jsonResponse({ error: 'Invalid email or recovery key.' }, 401);
+    }
 
     const statsRow = await env.DB.prepare(
       'SELECT * FROM user_stats WHERE user_id = ?',
@@ -449,62 +481,38 @@ export async function handleAuthRequest(
     const auth = await getAuthenticatedUser(request, env.DB);
     if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
 
-    let body: {
-      nickname?: string;
-      matchesPlayed?: number;
-      wins?: number;
-      bestSurvivalSeconds?: number;
-      totalDistanceMeters?: number;
-      totalCalories?: number;
-      fitnessUnlocked?: boolean;
-      fitnessEnabled?: boolean;
-    };
+    let body: Record<string, unknown>;
     try {
-      body = (await request.json()) as typeof body;
+      const parsed: unknown = await request.json();
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return jsonResponse({ error: 'Invalid JSON' }, 400);
+      }
+      body = parsed as Record<string, unknown>;
     } catch {
       return jsonResponse({ error: 'Invalid JSON' }, 400);
     }
 
-    const current = await env.DB.prepare(
-      'SELECT * FROM user_stats WHERE user_id = ?',
-    )
-      .bind(auth.user.id)
-      .first<StatsRow>();
+    const numIn = (v: unknown, max: number) =>
+      typeof v === 'number' && Number.isFinite(v)
+        ? Math.max(0, Math.min(max, v))
+        : 0;
 
-    const nextMatches = Math.max(
-      current?.matches_played ?? 0,
-      Math.max(0, Math.floor(body.matchesPlayed ?? 0)),
-    );
-    const nextWins = Math.max(
-      current?.wins ?? 0,
-      Math.max(0, Math.floor(body.wins ?? 0)),
-    );
-    const nextBest = Math.max(
-      current?.best_survival_seconds ?? 0,
-      Math.max(0, Math.floor(body.bestSurvivalSeconds ?? 0)),
-    );
-    const nextDist = Math.max(
-      current?.total_distance_meters ?? 0,
-      Math.max(0, body.totalDistanceMeters ?? 0),
-    );
-    const nextCal = Math.max(
-      current?.total_calories ?? 0,
-      Math.max(0, body.totalCalories ?? 0),
-    );
-    const nextUnlocked =
-      (current?.fitness_unlocked ?? 0) === 1 || body.fitnessUnlocked ? 1 : 0;
-    const nextEnabled =
-      body.fitnessEnabled !== undefined
-        ? body.fitnessEnabled
-          ? 1
-          : 0
-        : (current?.fitness_enabled ?? 0);
+    const inMatches = Math.floor(numIn(body.matchesPlayed, 1_000_000));
+    const inWins = Math.floor(numIn(body.wins, 1_000_000));
+    const inBest = Math.floor(numIn(body.bestSurvivalSeconds, 86_400));
+    const inDist = numIn(body.totalDistanceMeters, 100_000_000);
+    const inCal = numIn(body.totalCalories, 10_000_000);
+    const inUnlocked = body.fitnessUnlocked === true ? 1 : 0;
+    const hasEnabled = typeof body.fitnessEnabled === 'boolean';
+    const inEnabled = body.fitnessEnabled === true ? 1 : 0;
 
-    const nextNickname = body.nickname
-      ? body.nickname.trim().slice(0, 20) || auth.user.nickname
-      : auth.user.nickname;
+    const nextNickname =
+      typeof body.nickname === 'string' && body.nickname.trim()
+        ? body.nickname.trim().slice(0, 20)
+        : auth.user.nickname;
     const now = Date.now();
 
+    // Use SQL MAX() so concurrent sync requests can never downgrade higher stats.
     await env.DB.batch([
       env.DB.prepare('UPDATE users SET nickname = ? WHERE id = ?').bind(
         nextNickname,
@@ -514,26 +522,33 @@ export async function handleAuthRequest(
         `INSERT INTO user_stats (user_id, matches_played, wins, best_survival_seconds, total_distance_meters, total_calories, fitness_unlocked, fitness_enabled, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET
-           matches_played = excluded.matches_played,
-           wins = excluded.wins,
-           best_survival_seconds = excluded.best_survival_seconds,
-           total_distance_meters = excluded.total_distance_meters,
-           total_calories = excluded.total_calories,
-           fitness_unlocked = excluded.fitness_unlocked,
-           fitness_enabled = excluded.fitness_enabled,
+           matches_played = MAX(user_stats.matches_played, excluded.matches_played),
+           wins = MAX(user_stats.wins, excluded.wins),
+           best_survival_seconds = MAX(user_stats.best_survival_seconds, excluded.best_survival_seconds),
+           total_distance_meters = MAX(user_stats.total_distance_meters, excluded.total_distance_meters),
+           total_calories = MAX(user_stats.total_calories, excluded.total_calories),
+           fitness_unlocked = MAX(user_stats.fitness_unlocked, excluded.fitness_unlocked),
+           fitness_enabled = CASE WHEN ? = 1 THEN excluded.fitness_enabled ELSE user_stats.fitness_enabled END,
            updated_at = excluded.updated_at`,
       ).bind(
         auth.user.id,
-        nextMatches,
-        nextWins,
-        nextBest,
-        nextDist,
-        nextCal,
-        nextUnlocked,
-        nextEnabled,
+        inMatches,
+        inWins,
+        inBest,
+        inDist,
+        inCal,
+        inUnlocked,
+        hasEnabled ? inEnabled : 0,
         now,
+        hasEnabled ? 1 : 0,
       ),
     ]);
+
+    const updatedRow = await env.DB.prepare(
+      'SELECT * FROM user_stats WHERE user_id = ?',
+    )
+      .bind(auth.user.id)
+      .first<StatsRow>();
 
     return jsonResponse({
       user: {
@@ -541,15 +556,7 @@ export async function handleAuthRequest(
         email: auth.user.email,
         nickname: nextNickname,
       },
-      stats: {
-        matchesPlayed: nextMatches,
-        wins: nextWins,
-        bestSurvivalSeconds: nextBest,
-        totalDistanceMeters: nextDist,
-        totalCalories: nextCal,
-        fitnessUnlocked: Boolean(nextUnlocked),
-        fitnessEnabled: Boolean(nextEnabled),
-      },
+      stats: formatStats(updatedRow),
     });
   }
 

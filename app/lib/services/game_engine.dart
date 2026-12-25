@@ -12,6 +12,7 @@ abstract class GameSessionController extends ChangeNotifier {
   RoomState? get state;
   String? get errorMessage;
   String? get lastEvent;
+  int get lastEventSeq;
   bool get isConnected;
   int? get lastLatencyMs;
   bool get isLowNetwork;
@@ -40,9 +41,11 @@ abstract class GameSessionController extends ChangeNotifier {
 /// Low-network resilient WebSocket controller for the ShadowTag Worker.
 ///
 /// Features:
-/// - Outbound action queue with automatic flush on reconnect
+/// - Awaits `channel.ready` before flushing queued actions (no silent drops or uncaught errors)
+/// - Outbound action queue with automatic flush on reconnect (protects critical actions)
 /// - Coalesces `location_update` & `update_config` while offline (sends latest only)
-/// - Lightweight 15s heartbeat (`ping`/`pong`) + dead-socket detection (32s)
+/// - Validates finite GPS/health payloads (prevents `NaN` reconnect loops)
+/// - Lightweight 4s heartbeat (`ping`/`pong`) + dead-socket detection (28s)
 /// - Exponential backoff reconnect (1s..8s + jitter)
 /// - Live RTT latency tracking (`isLowNetwork` when RTT >= 900ms)
 class WorkerGameController extends GameSessionController {
@@ -62,6 +65,8 @@ class WorkerGameController extends GameSessionController {
   Timer? _heartbeatTimer;
   bool _disposed = false;
   bool _connected = false;
+  bool _connecting = false;
+  int _connGen = 0;
   int _reconnectAttempt = 0;
   int _lastRxMs = 0;
   int? _lastLatencyMs;
@@ -70,8 +75,10 @@ class WorkerGameController extends GameSessionController {
   final List<Map<String, dynamic>> _pendingQueue = [];
 
   RoomState? _state;
+  RoomPhase? _lastPhase;
   String? _errorMessage;
   String? _lastEvent;
+  int _lastEventSeq = 0;
   final List<RadioMessage> _radioMessages = [];
   int _unreadRadioCount = 0;
 
@@ -92,6 +99,8 @@ class WorkerGameController extends GameSessionController {
   @override
   String? get lastEvent => _lastEvent;
   @override
+  int get lastEventSeq => _lastEventSeq;
+  @override
   bool get isConnected => _connected;
   @override
   int? get lastLatencyMs => _lastLatencyMs;
@@ -104,14 +113,20 @@ class WorkerGameController extends GameSessionController {
 
   @override
   void markRadioRead() {
+    if (_disposed) return;
     if (_unreadRadioCount != 0) {
       _unreadRadioCount = 0;
       notifyListeners();
     }
   }
 
-  /// Coalesces replaceable payloads (`location_update`, `update_config`) so
-  /// flaky networks only ever transmit the newest coordinates or settings.
+  static bool _isEphemeral(Map<String, dynamic> m) {
+    final t = m['type'] as String?;
+    return t == 'location_update' || t == 'update_config' || t == 'ping';
+  }
+
+  /// Coalesces replaceable payloads (`location_update`, `update_config`) and
+  /// prefers evicting ephemeral payloads before critical actions.
   @visibleForTesting
   static void enqueueCoalesced(
     List<Map<String, dynamic>> queue,
@@ -123,31 +138,61 @@ class WorkerGameController extends GameSessionController {
       queue.removeWhere((m) => m['type'] == type);
     }
     queue.add(payload);
-    if (queue.length > maxSize) {
-      queue.removeAt(0);
+    while (queue.length > maxSize) {
+      final ephemeralIdx = queue.indexWhere(_isEphemeral);
+      queue.removeAt(ephemeralIdx >= 0 ? ephemeralIdx : 0);
     }
   }
 
-  void _connect() {
-    if (_disposed) return;
-    _sub?.cancel();
-    _channel?.sink.close();
-    _heartbeatTimer?.cancel();
+  void _safeCloseChannel(WebSocketChannel? ch) {
+    if (ch == null) return;
+    try {
+      unawaited(ch.sink.close().catchError((_) {}));
+    } catch (_) {}
+  }
 
+  Future<void> _connect() async {
+    if (_disposed || _connecting) return;
+    _connecting = true;
+    _reconnectTimer?.cancel();
+    _heartbeatTimer?.cancel();
+    await _sub?.cancel();
+    _sub = null;
+    _safeCloseChannel(_channel);
+    _channel = null;
+    if (_disposed) {
+      _connecting = false;
+      return;
+    }
+
+    final gen = ++_connGen;
     try {
       final uri = buildRoomWebSocketUri(workerBaseUrl, roomCode);
       final channel = WebSocketChannel.connect(uri);
       _channel = channel;
-      _connected = true;
-      _lastRxMs = DateTime.now().millisecondsSinceEpoch;
 
-      // Always re-join first on every reconnect, measure ping immediately,
-      // then flush queued actions.
+      // Await handshake completion so uncaught WebSocketChannelException cannot escape
+      // and queued actions are never flushed into an unopened socket buffer.
+      await channel.ready;
+
+      if (_disposed || gen != _connGen) {
+        _safeCloseChannel(channel);
+        _connecting = false;
+        return;
+      }
+
+      _connecting = false;
+      _connected = true;
+      _reconnectAttempt = 0;
+      _lastRxMs = DateTime.now().millisecondsSinceEpoch;
+      notifyListeners();
+
+      // Re-join preserving current role if known (never downgrade on brief blip).
       _writeRaw({
         'type': 'join',
         'playerId': playerId,
         'nickname': nickname,
-        'role': initialRole.wire,
+        'role': _state?.self.role.wire ?? initialRole.wire,
       });
       _flushQueue();
       pingNow();
@@ -155,15 +200,31 @@ class WorkerGameController extends GameSessionController {
 
       _sub = channel.stream.listen(
         (raw) {
+          if (_disposed || gen != _connGen) return;
           _lastRxMs = DateTime.now().millisecondsSinceEpoch;
           _reconnectAttempt = 0;
           if (!_connected) {
             _connected = true;
+            _writeRaw({
+              'type': 'join',
+              'playerId': playerId,
+              'nickname': nickname,
+              'role': _state?.self.role.wire ?? initialRole.wire,
+            });
             _flushQueue();
+            _startHeartbeat();
           }
           if (raw is! String) return;
 
-          final msg = jsonDecode(raw) as Map<String, dynamic>;
+          Map<String, dynamic> msg;
+          try {
+            final decoded = jsonDecode(raw);
+            if (decoded is! Map<String, dynamic>) return;
+            msg = decoded;
+          } catch (_) {
+            return;
+          }
+
           final type = msg['type'] as String?;
 
           if (type == 'pong') {
@@ -172,7 +233,11 @@ class WorkerGameController extends GameSessionController {
               final rtt = (_lastRxMs - ts).clamp(1, 30000);
               final prev = _lastLatencyMs;
               _lastLatencyMs = rtt;
-              if (prev == null || (rtt - prev).abs() >= 5 || (prev < 150) != (rtt < 150) || (prev < 450) != (rtt < 450)) {
+              if (prev == null ||
+                  (rtt - prev).abs() >= 5 ||
+                  (prev < 150) != (rtt < 150) ||
+                  (prev < 450) != (rtt < 450) ||
+                  (prev < 900) != (rtt < 900)) {
                 notifyListeners();
               }
             }
@@ -180,35 +245,65 @@ class WorkerGameController extends GameSessionController {
           }
 
           if (type == 'room_state') {
-            _lastEvent = msg['event'] as String?;
-            _state = RoomState.fromJson(msg['data'] as Map<String, dynamic>);
-            _errorMessage = null;
-            notifyListeners();
+            final data = msg['data'];
+            if (data is! Map<String, dynamic>) return;
+            try {
+              final nextState = RoomState.fromJson(data);
+              final ev = msg['event'] as String?;
+              if (ev != null) {
+                _lastEvent = ev;
+                _lastEventSeq++;
+              } else {
+                _lastEvent = null;
+              }
+              if (_lastPhase != null &&
+                  _lastPhase != RoomPhase.lobby &&
+                  nextState.phase == RoomPhase.lobby) {
+                _radioMessages.clear();
+                _unreadRadioCount = 0;
+              }
+              _lastPhase = nextState.phase;
+              _state = nextState;
+              _errorMessage = null;
+              notifyListeners();
+            } catch (_) {
+              // Ignore malformed state frame without killing the socket.
+            }
           } else if (type == 'radio_message') {
-            final radio =
-                RadioMessage.fromJson(msg['data'] as Map<String, dynamic>);
-            _radioMessages.add(radio);
-            if (_radioMessages.length > 40) {
-              _radioMessages.removeAt(0);
+            final data = msg['data'];
+            if (data is! Map<String, dynamic>) return;
+            try {
+              final radio = RadioMessage.fromJson(data);
+              _radioMessages.add(radio);
+              if (_radioMessages.length > 40) {
+                _radioMessages.removeAt(0);
+              }
+              if (radio.senderId != playerId) {
+                _unreadRadioCount++;
+              }
+              _lastEvent = 'radio_message';
+              _lastEventSeq++;
+              notifyListeners();
+            } catch (_) {
+              // Ignore malformed radio payload.
             }
-            if (radio.senderId != playerId) {
-              _unreadRadioCount++;
-            }
-            _lastEvent = 'radio_message';
-            notifyListeners();
           } else if (type == 'error') {
             _errorMessage = msg['message'] as String? ?? 'Unknown error';
             notifyListeners();
           }
         },
         onError: (err) {
+          if (_disposed || gen != _connGen) return;
           _markDisconnected('Connection error: $err');
         },
         onDone: () {
+          if (_disposed || gen != _connGen) return;
           _markDisconnected(null);
         },
       );
     } catch (e) {
+      _connecting = false;
+      if (_disposed || gen != _connGen) return;
       _markDisconnected('Failed to connect: $e');
     }
   }
@@ -226,8 +321,13 @@ class WorkerGameController extends GameSessionController {
       final now = DateTime.now().millisecondsSinceEpoch;
       if (_connected && now - _lastRxMs > _staleTimeout.inMilliseconds) {
         // Socket went silent (half-open mobile data drop); force clean reconnect.
+        final sub = _sub;
+        _sub = null;
+        if (sub != null) unawaited(sub.cancel());
+        final ch = _channel;
+        _channel = null;
         _markDisconnected(null);
-        _channel?.sink.close();
+        _safeCloseChannel(ch);
         return;
       }
       if (_connected) {
@@ -247,17 +347,21 @@ class WorkerGameController extends GameSessionController {
   }
 
   void _scheduleReconnect() {
-    if (_disposed || _reconnectTimer?.isActive == true) return;
+    if (_disposed || _connecting || _reconnectTimer?.isActive == true) return;
     // Exponential backoff: 1s, 2s, 4s, 6s, 8s (+ up to 500ms jitter)
     final baseSec = _reconnectAttempt == 0
         ? 1
-        : (_reconnectAttempt == 1 ? 2 : (_reconnectAttempt == 2 ? 4 : (_reconnectAttempt == 3 ? 6 : 8)));
+        : (_reconnectAttempt == 1
+            ? 2
+            : (_reconnectAttempt == 2
+                ? 4
+                : (_reconnectAttempt == 3 ? 6 : 8)));
     final jitterMs = _rng.nextInt(500);
     _reconnectAttempt = (_reconnectAttempt + 1).clamp(0, 6);
     _reconnectTimer = Timer(
       Duration(seconds: baseSec, milliseconds: jitterMs),
       () {
-        if (!_disposed && !_connected) {
+        if (!_disposed && !_connected && !_connecting) {
           _connect();
         }
       },
@@ -267,8 +371,17 @@ class WorkerGameController extends GameSessionController {
   bool _writeRaw(Map<String, dynamic> payload) {
     final ch = _channel;
     if (ch == null || !_connected) return false;
+    final String encoded;
     try {
-      ch.sink.add(jsonEncode(payload));
+      encoded = jsonEncode(payload);
+    } on JsonUnsupportedObjectError {
+      // Never poison-loop on non-finite doubles (NaN/Infinity).
+      return true;
+    } catch (_) {
+      return true;
+    }
+    try {
+      ch.sink.add(encoded);
       return true;
     } catch (_) {
       _markDisconnected(null);
@@ -288,9 +401,10 @@ class WorkerGameController extends GameSessionController {
   }
 
   void _send(Map<String, dynamic> payload) {
+    if (_disposed) return;
     if (!_connected) {
       enqueueCoalesced(_pendingQueue, payload);
-      _connect();
+      _scheduleReconnect();
       return;
     }
     if (!_writeRaw(payload)) {
@@ -321,11 +435,21 @@ class WorkerGameController extends GameSessionController {
     double lng, {
     HealthDetails? health,
   }) async {
+    if (!lat.isFinite || !lng.isFinite) return;
+    final safeHealth = health == null
+        ? null
+        : HealthDetails(
+            distanceMeters:
+                health.distanceMeters.isFinite ? health.distanceMeters : 0,
+            calories: health.calories.isFinite ? health.calories : 0,
+            paceKmh: health.paceKmh.isFinite ? health.paceKmh : 0,
+            staminaPercent: health.staminaPercent.clamp(0, 100),
+          );
     _send({
       'type': 'location_update',
       'lat': lat,
       'lng': lng,
-      if (health != null) 'health': health.toJson(),
+      if (safeHealth != null) 'health': safeHealth.toJson(),
     });
   }
 
@@ -369,11 +493,17 @@ class WorkerGameController extends GameSessionController {
 
   @override
   void dispose() {
+    if (_disposed) return;
     _disposed = true;
+    _connGen++;
     _heartbeatTimer?.cancel();
     _reconnectTimer?.cancel();
-    _sub?.cancel();
-    _channel?.sink.close();
+    final sub = _sub;
+    _sub = null;
+    if (sub != null) unawaited(sub.cancel());
+    final ch = _channel;
+    _channel = null;
+    _safeCloseChannel(ch);
     super.dispose();
   }
 }

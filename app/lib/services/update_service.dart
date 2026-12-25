@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,15 +7,17 @@ import 'package:flutter/services.dart';
 import '../config.dart';
 
 class AppReleaseInfo {
-  final String versionTag;
+  final String tagName;
   final String title;
   final String notes;
   final String htmlUrl;
   final String? apkDownloadUrl;
   final int? apkSizeBytes;
 
+  String get versionTag => tagName;
+
   const AppReleaseInfo({
-    required this.versionTag,
+    required this.tagName,
     required this.title,
     required this.notes,
     required this.htmlUrl,
@@ -26,32 +29,47 @@ class AppReleaseInfo {
 class UpdateService {
   static const _channel = MethodChannel('com.shadowtag.app/updater');
   static const _fitnessChannel = MethodChannel('com.shadowtag.app/fitness');
+  static bool _downloading = false;
 
-  static List<int> _parseSemver(String raw) {
-    final cleaned = raw.trim().replaceFirst(RegExp(r'^[vV]'), '');
-    final core = cleaned.split('+').first.split('-').first;
-    final parts = core.split('.');
-    return [
-      int.tryParse(parts.isNotEmpty ? parts[0] : '0') ?? 0,
-      int.tryParse(parts.length > 1 ? parts[1] : '0') ?? 0,
-      int.tryParse(parts.length > 2 ? parts[2] : '0') ?? 0,
-    ];
+  static (List<int>, String?) _parseSemver(String raw) {
+    final cleaned = raw.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first;
+    final partsSplit = cleaned.split('-');
+    final nums = partsSplit.first
+        .split('.')
+        .map((p) => int.tryParse(p.trim()) ?? 0)
+        .toList();
+    final pre = partsSplit.length > 1 ? partsSplit.sublist(1).join('-') : null;
+    return (nums, pre);
   }
 
-  static bool isNewerVersion(String remoteTag, String currentTag) {
-    final r = _parseSemver(remoteTag);
-    final c = _parseSemver(currentTag);
-    for (var i = 0; i < 3; i++) {
-      if (r[i] > c[i]) return true;
-      if (r[i] < c[i]) return false;
+  /// Compares semantic version tags (including prerelease tags like `1.5.0-beta.1` < `1.5.0`).
+  static bool isNewerVersion(String latestTag, String currentTag) {
+    final (l, lPre) = _parseSemver(latestTag);
+    final (c, cPre) = _parseSemver(currentTag);
+    final maxLen = l.length > c.length ? l.length : c.length;
+    for (var i = 0; i < maxLen; i++) {
+      final lv = i < l.length ? l[i] : 0;
+      final cv = i < c.length ? c[i] : 0;
+      if (lv > cv) return true;
+      if (lv < cv) return false;
     }
+    // Equal numeric core: stable (null pre) beats prerelease.
+    if (lPre == null && cPre != null) return true;
     return false;
   }
 
-  /// Checks GitHub Releases for a newer ShadowTag build.
+  static bool _isAllowedDownloadUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme.toLowerCase() != 'https') return false;
+    final host = uri.host.toLowerCase();
+    return host == 'github.com' ||
+        host.endsWith('.github.com') ||
+        host == 'objects.githubusercontent.com' ||
+        host.endsWith('.githubusercontent.com');
+  }
+
   static Future<AppReleaseInfo?> checkForUpdate() async {
-    if (githubRepoSlug.isEmpty) return null;
-    final client = HttpClient();
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
     try {
       final uri = Uri.parse(
         'https://api.github.com/repos/$githubRepoSlug/releases/latest',
@@ -62,62 +80,82 @@ class UpdateService {
       final resp = await req.close().timeout(const Duration(seconds: 8));
       if (resp.statusCode != 200) return null;
 
-      final raw = await resp.transform(utf8.decoder).join();
-      final json = jsonDecode(raw) as Map<String, dynamic>;
-      final tag = (json['tag_name'] as String? ?? '').trim();
-      if (tag.isEmpty || !isNewerVersion(tag, appVersionLabel)) {
+      final body = await resp
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 8));
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final tag = json['tag_name'] as String?;
+      if (tag == null || !isNewerVersion(tag, appVersionLabel)) {
         return null;
       }
 
       String? apkUrl;
       int? apkSize;
-      final assets = json['assets'] as List<dynamic>? ?? const [];
-      for (final item in assets) {
-        final map = item as Map<String, dynamic>;
-        final name = (map['name'] as String? ?? '').toLowerCase();
-        if (name.endsWith('.apk')) {
-          apkUrl = map['browser_download_url'] as String?;
-          apkSize = (map['size'] as num?)?.toInt();
-          break;
+      final assets = json['assets'];
+      if (assets is List) {
+        final apkAssets = assets
+            .whereType<Map<String, dynamic>>()
+            .where((a) => (a['name'] as String? ?? '').toLowerCase().endsWith('.apk'))
+            .toList();
+        Map<String, dynamic>? picked;
+        for (final a in apkAssets) {
+          final n = (a['name'] as String? ?? '').toLowerCase();
+          if (n.contains('arm64') || n.contains('universal')) {
+            picked = a;
+            break;
+          }
+        }
+        picked ??= apkAssets.isNotEmpty ? apkAssets.first : null;
+        final candidateUrl = picked?['browser_download_url'] as String?;
+        if (candidateUrl != null && _isAllowedDownloadUrl(candidateUrl)) {
+          apkUrl = candidateUrl;
+          apkSize = (picked?['size'] as num?)?.toInt();
         }
       }
 
       return AppReleaseInfo(
-        versionTag: tag,
-        title: (json['name'] as String? ?? '').trim().isNotEmpty
+        tagName: tag,
+        title: (json['name'] as String?)?.trim().isNotEmpty == true
             ? (json['name'] as String).trim()
             : 'ShadowTag $tag',
-        notes: (json['body'] as String? ?? '').trim().isNotEmpty
-            ? (json['body'] as String).trim()
-            : 'Performance, smoothness, and gameplay improvements.',
-        htmlUrl: json['html_url'] as String? ??
-            'https://github.com/$githubRepoSlug/releases/latest',
+        notes: (json['body'] as String? ?? '').trim(),
+        htmlUrl: (json['html_url'] as String?) ??
+            'https://github.com/$githubRepoSlug/releases',
         apkDownloadUrl: apkUrl,
         apkSizeBytes: apkSize,
       );
     } catch (_) {
       return null;
     } finally {
-      client.close();
+      client.close(force: true);
     }
   }
 
   static String? lastError;
 
-  /// Downloads the APK asset with progress [0..1] and launches Android installer.
   static Future<bool> downloadAndInstall(
     AppReleaseInfo release, {
     required void Function(double progress) onProgress,
   }) async {
+    if (_downloading) {
+      lastError = 'Download already in progress.';
+      return false;
+    }
+    _downloading = true;
     lastError = null;
     final url = release.apkDownloadUrl;
-    if (url == null || url.isEmpty) {
+    if (url == null || url.isEmpty || !_isAllowedDownloadUrl(url)) {
+      _downloading = false;
       await openReleasePage(release.htmlUrl);
       return true;
     }
 
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 30);
+    IOSink? sink;
+    File? file;
+    var succeeded = false;
     try {
       final req = await client
           .getUrl(Uri.parse(url))
@@ -139,15 +177,19 @@ class UpdateService {
           ? cacheDir
           : Directory.systemTemp.path;
 
+      final updatesDir = Directory('$baseDir/updates');
+      if (!await updatesDir.exists()) {
+        await updatesDir.create(recursive: true);
+      }
       final total = resp.contentLength > 0
           ? resp.contentLength
           : (release.apkSizeBytes ?? 0);
-      final outPath = '$baseDir/shadowtag_update.apk';
-      final file = File(outPath);
-      final sink = file.openWrite();
+      final outPath = '${updatesDir.path}/shadowtag_update.apk';
+      file = File(outPath);
+      sink = file.openWrite();
 
       var received = 0;
-      await for (final chunk in resp) {
+      await for (final chunk in resp.timeout(const Duration(seconds: 30))) {
         sink.add(chunk);
         received += chunk.length;
         if (total > 0) {
@@ -156,14 +198,25 @@ class UpdateService {
       }
       await sink.flush();
       await sink.close();
+      sink = null;
+
+      if (total > 0 && received < total) {
+        lastError = 'Download incomplete. Please retry.';
+        return false;
+      }
 
       final installed = await _channel.invokeMethod<bool>('installApk', {
         'path': outPath,
       });
       if (installed != true) {
-        lastError = 'Could not launch Android installer.';
+        lastError = 'Allow "Install unknown apps" for ShadowTag and retry.';
+      } else {
+        succeeded = true;
       }
       return installed ?? false;
+    } on TimeoutException {
+      lastError = 'Download timed out on slow network. Please retry.';
+      return false;
     } on PlatformException catch (e) {
       lastError = e.message ?? 'Installer error (${e.code}).';
       return false;
@@ -171,7 +224,18 @@ class UpdateService {
       lastError = 'Download failed: $e';
       return false;
     } finally {
-      client.close();
+      if (sink != null) {
+        try {
+          await sink.close();
+        } catch (_) {}
+      }
+      if (!succeeded && file != null) {
+        try {
+          if (await file.exists()) await file.delete();
+        } catch (_) {}
+      }
+      client.close(force: true);
+      _downloading = false;
     }
   }
 
@@ -187,9 +251,11 @@ class UpdateService {
       await _channel.invokeMethod<bool>('cleanupUpdateApk');
     } catch (_) {}
     try {
-      final tempApk = File('${Directory.systemTemp.path}/shadowtag_update.apk');
-      if (await tempApk.exists()) {
-        await tempApk.delete();
+      for (final rel in ['updates/shadowtag_update.apk', 'shadowtag_update.apk']) {
+        final tempApk = File('${Directory.systemTemp.path}/$rel');
+        if (await tempApk.exists()) {
+          await tempApk.delete();
+        }
       }
     } catch (_) {}
   }

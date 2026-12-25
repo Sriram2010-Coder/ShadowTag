@@ -51,11 +51,14 @@ class _MatchMapScreenState extends State<MatchMapScreen>
   bool _satellite = false;
   bool _locating = false;
   bool _isTransmitting = false;
+  bool _pttPressed = false;
+  int? _pttPointer;
+  int? _radioPointer;
   bool _radioMuted = false;
   String? _lastAutoPlayedRadioId;
   int? _oobStartedAtMs;
   String? _shownLockTagKey;
-  String? _lastHandledEvent;
+  int _lastHandledEventSeq = -1;
   String? _lastShownError;
   String? _eventToast;
   bool _navigatedToOver = false;
@@ -111,14 +114,17 @@ class _MatchMapScreenState extends State<MatchMapScreen>
     setState(() => _locating = true);
     try {
       final enabled = await Geolocator.isLocationServiceEnabled();
+      if (!mounted) return;
       if (!enabled) {
         _mapController.move(fallback, 16);
-        if (mounted) _showToast('TURN ON GPS');
+        _showToast('TURN ON GPS');
         return;
       }
       var perm = await Geolocator.checkPermission();
+      if (!mounted) return;
       if (perm == LocationPermission.denied) {
         perm = await Geolocator.requestPermission();
+        if (!mounted) return;
       }
       if (perm == LocationPermission.denied ||
           perm == LocationPermission.deniedForever) {
@@ -136,7 +142,8 @@ class _MatchMapScreenState extends State<MatchMapScreen>
       } catch (_) {
         pos = await Geolocator.getLastKnownPosition();
       }
-      if (pos != null && mounted) {
+      if (!mounted) return;
+      if (pos != null) {
         final here = LatLng(pos.latitude, pos.longitude);
         setState(() {
           _localGps = here;
@@ -152,7 +159,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
         _mapController.move(fallback, 16);
       }
     } catch (_) {
-      _mapController.move(fallback, 16);
+      if (mounted) _mapController.move(fallback, 16);
     } finally {
       if (mounted) setState(() => _locating = false);
     }
@@ -204,14 +211,14 @@ class _MatchMapScreenState extends State<MatchMapScreen>
   }
 
   Future<void> _openHunterScanner() async {
+    final roomCode = widget.controller.state?.roomCode;
     final code = await Navigator.of(context).push<String>(
       MaterialPageRoute<String>(
-        builder: (_) => const HunterQrScannerScreen(),
+        builder: (_) => HunterQrScannerScreen(roomCode: roomCode),
       ),
     );
-    if (code != null && code.isNotEmpty) {
-      await widget.controller.tagByCode(code);
-    }
+    if (!mounted || code == null || code.isEmpty) return;
+    await widget.controller.tagByCode(code);
   }
 
   void _recordMovement(double lat, double lng, {double? speedMps}) {
@@ -249,8 +256,10 @@ class _MatchMapScreenState extends State<MatchMapScreen>
   Future<void> _startGpsStream() async {
     try {
       var perm = await Geolocator.checkPermission();
+      if (!mounted) return;
       if (perm == LocationPermission.denied) {
         perm = await Geolocator.requestPermission();
+        if (!mounted) return;
       }
       if (perm == LocationPermission.denied ||
           perm == LocationPermission.deniedForever) {
@@ -263,6 +272,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
           distanceFilter: 3,
         ),
       ).listen((pos) {
+        if (!mounted) return;
         final next = LatLng(pos.latitude, pos.longitude);
         setState(() {
           _localGps = next;
@@ -312,8 +322,9 @@ class _MatchMapScreenState extends State<MatchMapScreen>
     if (!mounted || state == null) return;
 
     final ev = widget.controller.lastEvent;
-    if (ev != null && ev != _lastHandledEvent) {
-      _lastHandledEvent = ev;
+    final seq = widget.controller.lastEventSeq;
+    if (ev != null && seq != _lastHandledEventSeq) {
+      _lastHandledEventSeq = seq;
       if (ev == 'ping_drop') {
         HapticsService.pingDrop();
         _showToast('PING DROPPED');
@@ -362,7 +373,9 @@ class _MatchMapScreenState extends State<MatchMapScreen>
       LockScreenService.clearTagCode();
       LockScreenService.setShowWhenLocked(false);
       final calories = (_distanceMeters / 1000.0) * 65.0;
-      Navigator.of(context).pushReplacement(
+      // Dismiss any pushed QR / scanner route above MatchMapScreen cleanly.
+      Navigator.of(context).popUntil((r) => r.isCurrent || r.isFirst);
+      Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute<void>(
           builder: (_) => MatchOverScreen(
             controller: widget.controller,
@@ -370,23 +383,35 @@ class _MatchMapScreenState extends State<MatchMapScreen>
             calories: calories,
           ),
         ),
+        (route) => route.isFirst,
       );
     }
   }
 
-  Future<void> _startPtt(PlayerRole role) async {
+  Future<void> _startPtt(PlayerRole role, int pointer) async {
     if (role != PlayerRole.hunter && role != PlayerRole.runner) return;
-    if (_isTransmitting) return;
+    if (_pttPointer != null || _isTransmitting) return;
+    _pttPointer = pointer;
+    _pttPressed = true;
     final ok = await _walkieTalkie.startRecording();
     if (!ok) {
+      _pttPressed = false;
+      _pttPointer = null;
       if (mounted) _showToast('MIC PERMISSION NEEDED');
       return;
     }
+    if (!_pttPressed || !mounted) {
+      await _walkieTalkie.cancelRecording();
+      return;
+    }
     HapticFeedback.mediumImpact();
-    if (mounted) setState(() => _isTransmitting = true);
+    setState(() => _isTransmitting = true);
   }
 
-  Future<void> _stopPtt() async {
+  Future<void> _stopPtt(int pointer) async {
+    if (_pttPointer != null && pointer != _pttPointer) return;
+    _pttPressed = false;
+    _pttPointer = null;
     if (!_isTransmitting) return;
     if (mounted) setState(() => _isTransmitting = false);
     final recorded = await _walkieTalkie.stopAndEncode();
@@ -401,7 +426,9 @@ class _MatchMapScreenState extends State<MatchMapScreen>
     );
   }
 
-  void _onRadioPointerDown() {
+  void _onRadioPointerDown(int pointer) {
+    if (_radioPointer != null) return;
+    _radioPointer = pointer;
     _radioHoldTriggered = false;
     _radioHoldTimer?.cancel();
     _radioHoldTimer = Timer(const Duration(seconds: 20), () {
@@ -411,7 +438,9 @@ class _MatchMapScreenState extends State<MatchMapScreen>
     });
   }
 
-  void _onRadioPointerUp() {
+  void _onRadioPointerUp(int pointer) {
+    if (_radioPointer != null && pointer != _radioPointer) return;
+    _radioPointer = null;
     _radioHoldTimer?.cancel();
   }
 
@@ -518,6 +547,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
     _toastTimer?.cancel();
     _radioHoldTimer?.cancel();
     _pulseController.dispose();
+    _mapController.dispose();
     _walkieTalkie.dispose();
     LockScreenService.clearTagCode();
     LockScreenService.setShowWhenLocked(false);
@@ -574,8 +604,8 @@ class _MatchMapScreenState extends State<MatchMapScreen>
             ? (initRadius - (initRadius - minRadius) * shrinkProgress)
                 .clamp(minRadius, initRadius)
             : initRadius;
-        final currentScale = (currentRadius / initRadius).clamp(0.15, 1.0);
-        final finalScale = (minRadius / initRadius).clamp(0.15, 1.0);
+        final currentScale = (currentRadius / initRadius).clamp(0.05, 1.0);
+        final finalScale = (minRadius / initRadius).clamp(0.05, 1.0);
         final rawPolyTuples = customPoly.map((p) => (p.lat, p.lng)).toList();
         final activePolyTuples = hasCustomShape
             ? scalePolygon(rawPolyTuples, currentScale)
@@ -600,10 +630,11 @@ class _MatchMapScreenState extends State<MatchMapScreen>
 
         final runnersLeft =
             state.players.where((p) => p.role == PlayerRole.runner).length;
-        final totalRunners = state.players
+        final fallbackTotal = state.players
             .where((p) =>
                 p.role == PlayerRole.runner || p.role == PlayerRole.spectator)
             .length;
+        final totalRunners = state.initialRunnerCount ?? fallbackTotal;
         final safeTotalRunners = totalRunners == 0 ? 1 : totalRunners;
         final isImposter = state.config.mode == GameMode.imposter;
         final km = (_distanceMeters / 1000.0).toStringAsFixed(2);
@@ -691,7 +722,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                   ),
                                 ),
                                 child: Text(
-                                  '${ping.nickname} · ${ping.ageLabel}',
+                                  '${ping.nickname} · ${ping.ageLabelAt(DateTime.now().millisecondsSinceEpoch)}',
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     fontSize: 10,
@@ -1123,9 +1154,9 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                   right: 10,
                   bottom: 302,
                   child: Listener(
-                    onPointerDown: (_) => _startPtt(self.role),
-                    onPointerUp: (_) => _stopPtt(),
-                    onPointerCancel: (_) => _stopPtt(),
+                    onPointerDown: (e) => _startPtt(self.role, e.pointer),
+                    onPointerUp: (e) => _stopPtt(e.pointer),
+                    onPointerCancel: (e) => _stopPtt(e.pointer),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 120),
                       width: _isTransmitting ? 56 : 50,
@@ -1529,11 +1560,12 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                   ),
                                   Expanded(
                                     child: Listener(
-                                      onPointerDown: (_) =>
-                                          _onRadioPointerDown(),
-                                      onPointerUp: (_) => _onRadioPointerUp(),
-                                      onPointerCancel: (_) =>
-                                          _onRadioPointerUp(),
+                                      onPointerDown: (e) =>
+                                          _onRadioPointerDown(e.pointer),
+                                      onPointerUp: (e) =>
+                                          _onRadioPointerUp(e.pointer),
+                                      onPointerCancel: (e) =>
+                                          _onRadioPointerUp(e.pointer),
                                       child: InkWell(
                                         onTap: () {
                                           if (_radioHoldTriggered) {
@@ -1613,7 +1645,33 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                               heroTag: 'more_btn',
                               backgroundColor: const Color(0xF014100F),
                               foregroundColor: Colors.white,
-                              onPressed: widget.controller.endMatch,
+                              onPressed: () async {
+                                final confirm = await showDialog<bool>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    backgroundColor: ShadowTheme.surface,
+                                    title: const Text('End match?'),
+                                    content: const Text(
+                                      'This ends the current match for all players.',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.of(ctx).pop(false),
+                                        child: const Text('Cancel'),
+                                      ),
+                                      ElevatedButton(
+                                        onPressed: () =>
+                                            Navigator.of(ctx).pop(true),
+                                        child: const Text('End match'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (confirm == true && mounted) {
+                                  await widget.controller.endMatch();
+                                }
+                              },
                               child: const Icon(Icons.stop_rounded),
                             ),
                           ],
@@ -1692,9 +1750,12 @@ class _SquadAndRadioSheet extends StatefulWidget {
 class _SquadAndRadioSheetState extends State<_SquadAndRadioSheet> {
   final TextEditingController _textCtrl = TextEditingController();
   bool _holdingPtt = false;
+  bool _pttPressed = false;
+  int? _pttPointer;
 
   @override
   void dispose() {
+    widget.walkieTalkie.cancelRecording();
     _textCtrl.dispose();
     super.dispose();
   }
@@ -1706,15 +1767,28 @@ class _SquadAndRadioSheetState extends State<_SquadAndRadioSheet> {
     await widget.controller.sendRadioMessage(text: cleaned);
   }
 
-  Future<void> _startHold() async {
-    if (_holdingPtt) return;
+  Future<void> _startHold(int pointer) async {
+    if (_pttPointer != null || _holdingPtt) return;
+    _pttPointer = pointer;
+    _pttPressed = true;
     final ok = await widget.walkieTalkie.startRecording();
-    if (!ok) return;
+    if (!ok) {
+      _pttPressed = false;
+      _pttPointer = null;
+      return;
+    }
+    if (!_pttPressed || !mounted) {
+      await widget.walkieTalkie.cancelRecording();
+      return;
+    }
     HapticFeedback.mediumImpact();
-    if (mounted) setState(() => _holdingPtt = true);
+    setState(() => _holdingPtt = true);
   }
 
-  Future<void> _stopHold() async {
+  Future<void> _stopHold(int pointer) async {
+    if (_pttPointer != null && pointer != _pttPointer) return;
+    _pttPressed = false;
+    _pttPointer = null;
     if (!_holdingPtt) return;
     if (mounted) setState(() => _holdingPtt = false);
     final res = await widget.walkieTalkie.stopAndEncode();
@@ -1747,8 +1821,12 @@ class _SquadAndRadioSheetState extends State<_SquadAndRadioSheet> {
             18,
             16 + MediaQuery.of(context).viewInsets.bottom,
           ),
-          child: SizedBox(
-            height: MediaQuery.of(context).size.height * 0.58,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: (MediaQuery.of(context).size.height -
+                      MediaQuery.of(context).viewInsets.bottom) *
+                  0.78,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1885,9 +1963,9 @@ class _SquadAndRadioSheetState extends State<_SquadAndRadioSheet> {
                     Row(
                       children: [
                         Listener(
-                          onPointerDown: (_) => _startHold(),
-                          onPointerUp: (_) => _stopHold(),
-                          onPointerCancel: (_) => _stopHold(),
+                          onPointerDown: (e) => _startHold(e.pointer),
+                          onPointerUp: (e) => _stopHold(e.pointer),
+                          onPointerCancel: (e) => _stopHold(e.pointer),
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 120),
                             width: 48,

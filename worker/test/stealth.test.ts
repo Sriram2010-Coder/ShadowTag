@@ -379,7 +379,8 @@ describe('GameRoom Durable Object WebSocket & Alarm integration', () => {
     const guestLobby =
       guestSock.getMessages()[guestSock.getMessages().length - 1].data;
     expect(guestLobby.config.isRandomMode).toBe(true);
-    expect(guestLobby.config.mode).toBe('mrx');
+    // Secret mode MUST stay hidden during lobby (never leak 'mrx' over WebSocket).
+    expect(guestLobby.config.mode).toBe('classic');
 
     const guestSock2 = makeMockSocket();
     mockDo.ctx.acceptWebSocket(guestSock2.ws);

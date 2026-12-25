@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'auth_service.dart';
@@ -57,18 +59,29 @@ class StatsService {
     final currentBest = prefs.getInt(_kBestSurvival) ?? 0;
     final currentDist = prefs.getDouble(_kTotalDistance) ?? 0;
     final currentCal = prefs.getDouble(_kTotalCalories) ?? 0;
+    final safeSurvival = survivalSeconds < 0 ? 0 : survivalSeconds;
+    final safeDist = distanceMeters.isFinite && distanceMeters > 0
+        ? distanceMeters
+        : 0.0;
+    final safeCal = calories.isFinite && calories > 0 ? calories : 0.0;
 
     await prefs.setInt(_kMatches, currentMatches + 1);
     if (won) {
       await prefs.setInt(_kWins, currentWins + 1);
     }
-    if (survivalSeconds > currentBest) {
-      await prefs.setInt(_kBestSurvival, survivalSeconds);
+    if (safeSurvival > currentBest) {
+      await prefs.setInt(_kBestSurvival, safeSurvival);
     }
-    await prefs.setDouble(_kTotalDistance, currentDist + distanceMeters);
-    await prefs.setDouble(_kTotalCalories, currentCal + calories);
-    // Best-effort background sync if signed in
-    await AuthService.syncNow();
+    await prefs.setDouble(
+      _kTotalDistance,
+      (currentDist.isFinite ? currentDist : 0.0) + safeDist,
+    );
+    await prefs.setDouble(
+      _kTotalCalories,
+      (currentCal.isFinite ? currentCal : 0.0) + safeCal,
+    );
+    // Best-effort background sync without blocking MatchOverScreen.
+    unawaited(AuthService.syncNow());
   }
 
   static Future<void> applyRemoteStats(Map<String, dynamic> remote) async {
@@ -76,17 +89,30 @@ class StatsService {
     final curMatches = prefs.getInt(_kMatches) ?? 0;
     final curWins = prefs.getInt(_kWins) ?? 0;
     final curBest = prefs.getInt(_kBestSurvival) ?? 0;
-    final curDist = prefs.getDouble(_kTotalDistance) ?? 0;
-    final curCal = prefs.getDouble(_kTotalCalories) ?? 0;
+    final curDistRaw = prefs.getDouble(_kTotalDistance) ?? 0;
+    final curCalRaw = prefs.getDouble(_kTotalCalories) ?? 0;
+    final curDist = curDistRaw.isFinite ? curDistRaw : 0.0;
+    final curCal = curCalRaw.isFinite ? curCalRaw : 0.0;
     final curUnlocked = prefs.getBool(_kFitnessUnlocked) ?? false;
 
-    final rMatches = (remote['matchesPlayed'] as num?)?.toInt() ?? 0;
-    final rWins = (remote['wins'] as num?)?.toInt() ?? 0;
-    final rBest = (remote['bestSurvivalSeconds'] as num?)?.toInt() ?? 0;
-    final rDist = (remote['totalDistanceMeters'] as num?)?.toDouble() ?? 0;
-    final rCal = (remote['totalCalories'] as num?)?.toDouble() ?? 0;
-    final rUnlocked = remote['fitnessUnlocked'] as bool? ?? false;
-    final rEnabled = remote['fitnessEnabled'] as bool?;
+    final rMatches = remote['matchesPlayed'] is num
+        ? (remote['matchesPlayed'] as num).toInt()
+        : 0;
+    final rWins = remote['wins'] is num ? (remote['wins'] as num).toInt() : 0;
+    final rBest = remote['bestSurvivalSeconds'] is num
+        ? (remote['bestSurvivalSeconds'] as num).toInt()
+        : 0;
+    final rDistRaw = remote['totalDistanceMeters'];
+    final rDist = rDistRaw is num && rDistRaw.isFinite && rDistRaw >= 0
+        ? rDistRaw.toDouble()
+        : 0.0;
+    final rCalRaw = remote['totalCalories'];
+    final rCal = rCalRaw is num && rCalRaw.isFinite && rCalRaw >= 0
+        ? rCalRaw.toDouble()
+        : 0.0;
+    final rUnlocked = remote['fitnessUnlocked'] == true;
+    final rEnabled =
+        remote['fitnessEnabled'] is bool ? remote['fitnessEnabled'] as bool : null;
 
     await prefs.setInt(_kMatches, rMatches > curMatches ? rMatches : curMatches);
     await prefs.setInt(_kWins, rWins > curWins ? rWins : curWins);

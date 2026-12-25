@@ -11,6 +11,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
@@ -30,6 +31,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -48,6 +51,8 @@ class MainActivity : FlutterActivity() {
 
     private var pendingHcPermResult: MethodChannel.Result? = null
     private var fitnessChannel: MethodChannel? = null
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var pendingNotification: Triple<String, String, ByteArray?>? = null
 
     private val hcPermissions = setOf(
         HealthPermission.getWritePermission(ExerciseSessionRecord::class),
@@ -57,7 +62,17 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        cleanupCachedUpdateApk()
+    }
+
+    override fun onDestroy() {
+        activityScope.cancel()
+        val pending = pendingHcPermResult
+        pendingHcPermResult = null
+        try {
+            pending?.success(false)
+        } catch (_: Throwable) {}
+        fitnessChannel = null
+        super.onDestroy()
     }
 
     override fun onAttachedToWindow() {
@@ -67,9 +82,11 @@ class MainActivity : FlutterActivity() {
 
     private fun cleanupCachedUpdateApk() {
         try {
-            val cached = File(cacheDir, "shadowtag_update.apk")
-            if (cached.exists()) {
-                cached.delete()
+            for (rel in listOf("updates/shadowtag_update.apk", "shadowtag_update.apk")) {
+                val cached = File(cacheDir, rel)
+                if (cached.exists()) {
+                    cached.delete()
+                }
             }
         } catch (_: Throwable) {}
     }
@@ -215,11 +232,13 @@ class MainActivity : FlutterActivity() {
                         val title = call.argument<String>("title") ?: "ShadowTag Tag Code"
                         val body = call.argument<String>("body") ?: ""
                         val qrPng = call.argument<ByteArray>("qrPng")
-                        ensureNotificationPermission()
-                        showLockScreenNotification(title, body, qrPng)
+                        if (ensureNotificationPermission(Triple(title, body, qrPng))) {
+                            showLockScreenNotification(title, body, qrPng)
+                        }
                         result.success(true)
                     }
                     "clearTagNotification" -> {
+                        pendingNotification = null
                         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                         nm.cancel(notifId)
                         result.success(true)
@@ -248,22 +267,34 @@ class MainActivity : FlutterActivity() {
                     }
                     "shareWorkout" -> {
                         val text = call.argument<String>("text") ?: ""
-                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, text)
+                        try {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, text)
+                            }
+                            startActivity(Intent.createChooser(sendIntent, "Share ShadowTag Workout"))
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
                         }
-                        startActivity(Intent.createChooser(sendIntent, "Share ShadowTag Workout"))
-                        result.success(true)
                     }
                     "openUrl" -> {
                         val url = call.argument<String>("url") ?: ""
-                        if (url.isNotEmpty()) {
-                            val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        try {
+                            val parsed = Uri.parse(url)
+                            val scheme = parsed.scheme?.lowercase()
+                            if (scheme == "http" || scheme == "https") {
+                                val i = Intent(Intent.ACTION_VIEW, parsed).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(i)
+                                result.success(true)
+                            } else {
+                                result.success(false)
                             }
-                            startActivity(i)
+                        } catch (_: Exception) {
+                            result.success(false)
                         }
-                        result.success(true)
                     }
                     "requestHealthConnectPermissions" -> {
                         requestHcPermissions(result)
@@ -299,13 +330,29 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                         try {
-                            val srcFile = File(path)
-                            val targetFile = if (srcFile.parentFile?.absolutePath == cacheDir.absolutePath) {
-                                srcFile
-                            } else {
-                                File(cacheDir, "shadowtag_update.apk").also { dst ->
-                                    srcFile.copyTo(dst, overwrite = true)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                !packageManager.canRequestPackageInstalls()
+                            ) {
+                                val settingsIntent = Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:$packageName")
+                                ).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 }
+                                startActivity(settingsIntent)
+                                result.success(false)
+                                return@setMethodCallHandler
+                            }
+                            val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+                            val srcFile = File(path)
+                            val targetFile = File(updatesDir, "shadowtag_update.apk")
+                            val sameFile = try {
+                                srcFile.canonicalFile == targetFile.canonicalFile
+                            } catch (_: Exception) {
+                                false
+                            }
+                            if (!sameFile) {
+                                srcFile.copyTo(targetFile, overwrite = true)
                             }
                             val uri = FileProvider.getUriForFile(
                                 this,
@@ -366,45 +413,92 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == reqPostNotif &&
+            grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        ) {
+            val pending = pendingNotification
+            pendingNotification = null
+            if (pending != null) {
+                showLockScreenNotification(pending.first, pending.second, pending.third)
+            }
+        }
+    }
+
     private fun checkHcPermissions(result: MethodChannel.Result) {
-        if (HealthConnectClient.getSdkStatus(this) != HealthConnectClient.SDK_AVAILABLE) {
+        val sdkAvailable = try {
+            HealthConnectClient.getSdkStatus(this) == HealthConnectClient.SDK_AVAILABLE
+        } catch (_: Throwable) {
+            false
+        }
+        if (!sdkAvailable) {
             result.success(false)
             return
         }
-        CoroutineScope(Dispatchers.IO).launch {
+        activityScope.launch {
             try {
                 val client = HealthConnectClient.getOrCreate(this@MainActivity)
                 val granted = client.permissionController.getGrantedPermissions()
                 val ok = granted.containsAll(hcPermissions)
-                withContext(Dispatchers.Main) { result.success(ok) }
-            } catch (_: Exception) {
-                withContext(Dispatchers.Main) { result.success(false) }
+                withContext(Dispatchers.Main) {
+                    if (!isFinishing && !isDestroyed) result.success(ok)
+                }
+            } catch (_: Throwable) {
+                withContext(Dispatchers.Main) {
+                    if (!isFinishing && !isDestroyed) result.success(false)
+                }
             }
         }
     }
 
     private fun requestHcPermissions(result: MethodChannel.Result) {
-        if (HealthConnectClient.getSdkStatus(this) != HealthConnectClient.SDK_AVAILABLE) {
+        if (pendingHcPermResult != null) {
             result.success(false)
             return
         }
-        CoroutineScope(Dispatchers.IO).launch {
+        val sdkAvailable = try {
+            HealthConnectClient.getSdkStatus(this) == HealthConnectClient.SDK_AVAILABLE
+        } catch (_: Throwable) {
+            false
+        }
+        if (!sdkAvailable) {
+            result.success(false)
+            return
+        }
+        activityScope.launch {
             try {
                 val client = HealthConnectClient.getOrCreate(this@MainActivity)
                 val granted = client.permissionController.getGrantedPermissions()
                 if (granted.containsAll(hcPermissions)) {
-                    withContext(Dispatchers.Main) { result.success(true) }
+                    withContext(Dispatchers.Main) {
+                        if (!isFinishing && !isDestroyed) result.success(true)
+                    }
                     return@launch
                 }
                 withContext(Dispatchers.Main) {
+                    if (isFinishing || isDestroyed) return@withContext
                     pendingHcPermResult = result
-                    val contract = PermissionController.createRequestPermissionResultContract()
-                    val intent = contract.createIntent(this@MainActivity, hcPermissions)
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(intent, reqHealthConnect)
+                    try {
+                        val contract = PermissionController.createRequestPermissionResultContract()
+                        val intent = contract.createIntent(this@MainActivity, hcPermissions)
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, reqHealthConnect)
+                    } catch (_: Throwable) {
+                        pendingHcPermResult = null
+                        result.success(false)
+                    }
                 }
-            } catch (_: Exception) {
-                withContext(Dispatchers.Main) { result.success(false) }
+            } catch (_: Throwable) {
+                withContext(Dispatchers.Main) {
+                    if (pendingHcPermResult === result) pendingHcPermResult = null
+                    if (!isFinishing && !isDestroyed) result.success(false)
+                }
             }
         }
     }
@@ -416,22 +510,30 @@ class MainActivity : FlutterActivity() {
         calories: Double,
         result: MethodChannel.Result
     ) {
-        if (HealthConnectClient.getSdkStatus(this) != HealthConnectClient.SDK_AVAILABLE) {
+        val sdkAvailable = try {
+            HealthConnectClient.getSdkStatus(this) == HealthConnectClient.SDK_AVAILABLE
+        } catch (_: Throwable) {
+            false
+        }
+        if (!sdkAvailable) {
             result.success(false)
             return
         }
-        CoroutineScope(Dispatchers.IO).launch {
+        activityScope.launch {
             try {
                 val client = HealthConnectClient.getOrCreate(this@MainActivity)
                 val granted = client.permissionController.getGrantedPermissions()
                 if (!granted.containsAll(hcPermissions)) {
-                    withContext(Dispatchers.Main) { result.success(false) }
+                    withContext(Dispatchers.Main) {
+                        if (!isFinishing && !isDestroyed) result.success(false)
+                    }
                     return@launch
                 }
                 val startInstant = Instant.ofEpochMilli(startMs)
                 val endInstant = Instant.ofEpochMilli(maxOf(endMs, startMs + 1000L))
                 val offset = ZoneOffset.systemDefault().rules.getOffset(startInstant)
-                val meta = Metadata.manualEntry()
+                val clientId = "shadowtag-$startMs-${endMs - startMs}"
+                val meta = Metadata.manualEntry(clientRecordId = clientId)
 
                 val records = mutableListOf<androidx.health.connect.client.records.Record>()
                 records.add(
@@ -491,66 +593,76 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun launchFitnessApp(pkg: String): Boolean {
-        if (pkg == "com.google.android.apps.healthdata" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val hcIntent = Intent("android.health.connect.action.HEALTH_HOME_SETTINGS").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            if (pkg == "com.google.android.apps.healthdata" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val hcIntent = Intent("android.health.connect.action.HEALTH_HOME_SETTINGS").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (hcIntent.resolveActivity(packageManager) != null) {
+                    startActivity(hcIntent)
+                    return true
+                }
             }
-            if (hcIntent.resolveActivity(packageManager) != null) {
-                startActivity(hcIntent)
+            val launch = packageManager.getLaunchIntentForPackage(pkg)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(launch)
                 return true
             }
+            val store = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://play.google.com/store/apps/details?id=$pkg")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(store)
+            true
+        } catch (_: Exception) {
+            false
         }
-        val launch = packageManager.getLaunchIntentForPackage(pkg)
-        if (launch != null) {
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            startActivity(launch)
-            return true
-        }
-        val store = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse("https://play.google.com/store/apps/details?id=$pkg")
-        ).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        startActivity(store)
-        return true
     }
 
-    private fun ensureNotificationPermission() {
+    private fun ensureNotificationPermission(payload: Triple<String, String, ByteArray?>): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
+                pendingNotification = payload
                 ActivityCompat.requestPermissions(
                     this,
                     arrayOf(Manifest.permission.POST_NOTIFICATIONS),
                     reqPostNotif
                 )
+                return false
             }
         }
+        return true
     }
 
     private fun applyShowWhenLocked(enable: Boolean) {
         runOnUiThread {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                setShowWhenLocked(enable)
-                setTurnScreenOn(enable)
-            } else {
-                @Suppress("DEPRECATION")
-                if (enable) {
-                    window.addFlags(
-                        WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                            WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                    )
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    setShowWhenLocked(enable)
+                    setTurnScreenOn(enable)
                 } else {
-                    window.clearFlags(
-                        WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                            WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                    )
+                    @Suppress("DEPRECATION")
+                    if (enable) {
+                        window.addFlags(
+                            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                        )
+                    } else {
+                        window.clearFlags(
+                            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                        )
+                    }
                 }
-            }
+            } catch (_: Throwable) {}
         }
     }
 

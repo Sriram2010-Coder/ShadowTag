@@ -39,13 +39,18 @@ class FitnessIntegrationService {
     return (prefs.getStringList(_kConnectedApps) ?? const []).toSet();
   }
 
-  static Future<void> setConnected(
+  static Future<bool> setConnected(
     FitnessAppProvider provider,
     bool connect,
   ) async {
     final prefs = await SharedPreferences.getInstance();
     final current = (prefs.getStringList(_kConnectedApps) ?? const []).toSet();
     if (connect) {
+      if (provider == FitnessAppProvider.healthConnect ||
+          provider == FitnessAppProvider.adidasRunning) {
+        final ok = await requestHealthConnectPermissions();
+        if (!ok) return false;
+      }
       current.add(provider.id);
       await StatsService.unlockFitness();
       await StatsService.setFitnessEnabled(true);
@@ -53,11 +58,14 @@ class FitnessIntegrationService {
       if (provider == FitnessAppProvider.adidasRunning) {
         current.add(FitnessAppProvider.healthConnect.id);
       }
-      await requestHealthConnectPermissions();
     } else {
       current.remove(provider.id);
+      if (provider == FitnessAppProvider.healthConnect) {
+        current.remove(FitnessAppProvider.adidasRunning.id);
+      }
     }
     await prefs.setStringList(_kConnectedApps, current.toList());
+    return true;
   }
 
   static Future<bool> isInstalled(FitnessAppProvider provider) async {
@@ -107,6 +115,7 @@ class FitnessIntegrationService {
     required double distanceMeters,
     required double calories,
   }) async {
+    if (!await StatsService.isFitnessEnabled()) return false;
     final connected = await getConnectedIds();
     if (!connected.contains(FitnessAppProvider.healthConnect.id) &&
         !connected.contains(FitnessAppProvider.adidasRunning.id)) {
@@ -118,8 +127,10 @@ class FitnessIntegrationService {
         {
           'startMs': startMs,
           'endMs': endMs,
-          'distanceMeters': distanceMeters,
-          'calories': calories,
+          'distanceMeters': distanceMeters.isFinite && distanceMeters > 0
+              ? distanceMeters
+              : 0.0,
+          'calories': calories.isFinite && calories > 0 ? calories : 0.0,
         },
       );
       return res ?? false;
@@ -133,10 +144,15 @@ class FitnessIntegrationService {
     required double distanceMeters,
     required double calories,
   }) async {
-    final mins = durationSeconds ~/ 60;
-    final secs = (durationSeconds % 60).toString().padLeft(2, '0');
-    final km = (distanceMeters / 1000).toStringAsFixed(2);
-    final kcal = calories.round();
+    final safeSecs = durationSeconds < 0 ? 0 : durationSeconds;
+    final safeDist = distanceMeters.isFinite && distanceMeters > 0
+        ? distanceMeters
+        : 0.0;
+    final safeCal = calories.isFinite && calories > 0 ? calories : 0.0;
+    final mins = safeSecs ~/ 60;
+    final secs = (safeSecs % 60).toString().padLeft(2, '0');
+    final km = (safeDist / 1000).toStringAsFixed(2);
+    final kcal = safeCal.round();
     final summary = 'ShadowTag Run · $km km · $kcal kcal · $mins:$secs';
     try {
       await _channel.invokeMethod<bool>('shareWorkout', {'text': summary});

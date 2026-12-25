@@ -1,9 +1,18 @@
-import { haversineDistanceMeters } from './geo.js';
+import {
+  haversineDistanceMeters,
+  isPointInPolygon,
+  isValidLatLng,
+  polygonCentroid,
+  scalePolygon,
+} from './geo.js';
 import { buildClientRoomView } from './stealth.js';
 import {
   createInitialItems,
   DEFAULT_MATCH_CONFIG,
+  VALID_GAME_MODES,
+  VALID_ROLES,
   type ClientMessage,
+  type GameMode,
   type MatchConfig,
   type MatchState,
   type PingSnapshot,
@@ -19,14 +28,23 @@ export interface Env {
 }
 
 const OUT_OF_BOUNDS_GRACE_MS = 30_000;
+const DISCONNECT_GRACE_MS = 45_000;
 const MAX_STORED_PINGS = 30;
+const MAX_PLAYERS_PER_ROOM = 50;
+const MAX_CUSTOM_POLYGON_POINTS = 200;
+const MAX_TAG_FAILS_WINDOW = 5;
+const TAG_FAIL_WINDOW_MS = 10_000;
+const OOB_TICK_MS = 15_000;
 const STORAGE_KEY_STATE = 'matchState';
 const STORAGE_KEY_ROOM_CODE = 'roomCode';
+const PLAYER_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
 
 export class GameRoom {
   private ctx: DurableObjectState;
   private env: Env;
   private state: MatchState | null = null;
+  private tagFailHistory = new Map<string, number[]>();
+  private lastOobTickAt = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx;
@@ -71,7 +89,12 @@ export class GameRoom {
 
     let parsed: ClientMessage;
     try {
-      parsed = JSON.parse(message) as ClientMessage;
+      const rawParsed: unknown = JSON.parse(message);
+      if (!rawParsed || typeof rawParsed !== 'object' || Array.isArray(rawParsed)) {
+        this.sendError(ws, 'Invalid JSON payload');
+        return;
+      }
+      parsed = rawParsed as ClientMessage;
     } catch {
       this.sendError(ws, 'Invalid JSON payload');
       return;
@@ -80,7 +103,10 @@ export class GameRoom {
     // Ultra-lightweight keepalive heartbeat (zero storage/broadcast cost).
     if (parsed.type === 'ping') {
       try {
-        ws.send(JSON.stringify({ type: 'pong', ts: parsed.ts ?? Date.now() }));
+        const ts = typeof parsed.ts === 'number' && Number.isFinite(parsed.ts)
+          ? parsed.ts
+          : Date.now();
+        ws.send(JSON.stringify({ type: 'pong', ts }));
       } catch {
         // Ignore closed socket.
       }
@@ -109,6 +135,7 @@ export class GameRoom {
         if (!attachment?.id) return;
         const actor = state.players[attachment.id];
         if (!actor || state.phase !== 'lobby') return;
+        if (!VALID_ROLES.includes(parsed.role)) return;
         if (!actor.isHost && actor.id !== parsed.targetPlayerId) return;
         const target = state.players[parsed.targetPlayerId];
         if (!target) return;
@@ -174,6 +201,7 @@ export class GameRoom {
         if (!attachment?.id) return;
         const actor = state.players[attachment.id];
         if (!actor?.isHost) return;
+        if (state.phase !== 'head_start' && state.phase !== 'active') return;
         await this.endMatch(state, 'runners', 'Host ended the match.', now);
         break;
       }
@@ -181,6 +209,7 @@ export class GameRoom {
         if (!attachment?.id) return;
         const actor = state.players[attachment.id];
         if (!actor?.isHost) return;
+        if (state.phase !== 'ended') return;
         await this.resetToLobby(state, now);
         break;
       }
@@ -270,25 +299,30 @@ export class GameRoom {
       state.nextZoneShrinkAt
     ) {
       this.updateContinuousZoneRadius(state, now);
+      if (state.config.mode === 'curfew' && state.nextCurfewShiftAt && now >= state.nextCurfewShiftAt) {
+        const baseCenter = state.baseZoneCenter ?? state.config.zoneCenter;
+        const shiftMeters = Math.min(80, state.currentZoneRadiusMeters * 0.25);
+        const angle = Math.random() * 2 * Math.PI;
+        const dLat = (Math.cos(angle) * shiftMeters) / 6_371_000;
+        const cosLat = Math.max(0.01, Math.cos((baseCenter.lat * Math.PI) / 180));
+        const dLng = (Math.sin(angle) * shiftMeters) / (6_371_000 * cosLat);
+        let nextLng = baseCenter.lng + (dLng * 180) / Math.PI;
+        while (nextLng > 180) nextLng -= 360;
+        while (nextLng < -180) nextLng += 360;
+        state.config.zoneCenter = {
+          lat: clamp(baseCenter.lat + (dLat * 180) / Math.PI, -90, 90),
+          lng: nextLng,
+        };
+        state.nextCurfewShiftAt = now + 90_000;
+        eventToBroadcast = eventToBroadcast ?? 'zone_shrink';
+      }
       if (now >= state.nextZoneShrinkAt) {
         state.currentZoneRadiusMeters = state.config.minZoneRadiusMeters;
         state.nextZoneShrinkAt = undefined;
-        if (state.config.mode === 'curfew') {
-          const shiftMeters = Math.min(80, state.currentZoneRadiusMeters * 0.25);
-          const angle = Math.random() * 2 * Math.PI;
-          const dLat = (Math.cos(angle) * shiftMeters) / 6_371_000;
-          const dLng =
-            (Math.sin(angle) * shiftMeters) /
-            (6_371_000 *
-              Math.cos((state.config.zoneCenter.lat * Math.PI) / 180));
-          state.config.zoneCenter = {
-            lat: state.config.zoneCenter.lat + (dLat * 180) / Math.PI,
-            lng: state.config.zoneCenter.lng + (dLng * 180) / Math.PI,
-          };
-        }
         eventToBroadcast = eventToBroadcast ?? 'zone_shrink';
       }
       this.reevaluateAllOutOfBounds(state, now);
+      this.lastOobTickAt = now;
       changed = true;
     }
 
@@ -296,6 +330,7 @@ export class GameRoom {
     for (const player of Object.values(state.players)) {
       if (
         player.role === 'runner' &&
+        !player.eliminated &&
         player.outOfBoundsSince != null &&
         !player.isOutOfBoundsExposed &&
         now - player.outOfBoundsSince >= OUT_OF_BOUNDS_GRACE_MS
@@ -312,6 +347,33 @@ export class GameRoom {
         player.devRevealUntil = undefined;
         changed = true;
       }
+    }
+
+    // 6. Prune players disconnected past grace period
+    for (const [id, player] of Object.entries(state.players)) {
+      if (
+        player.disconnectedAt != null &&
+        now - player.disconnectedAt >= DISCONNECT_GRACE_MS
+      ) {
+        const wasHost = player.isHost;
+        delete state.players[id];
+        if (wasHost) {
+          const nextHost = Object.values(state.players)[0];
+          if (nextHost) {
+            nextHost.isHost = true;
+            this.syncAttachmentForPlayer(nextHost);
+          }
+        }
+        changed = true;
+      }
+    }
+
+    if (
+      (state.phase === 'head_start' || state.phase === 'active') &&
+      this.countActiveRunners(state) === 0
+    ) {
+      await this.endMatch(state, 'hunters', 'All runners left or were tagged!', now);
+      return;
     }
 
     if (changed) {
@@ -362,11 +424,27 @@ export class GameRoom {
     msg: Extract<ClientMessage, { type: 'join' }>,
     now: number,
   ): Promise<void> {
-    const cleanId = msg.playerId.trim();
-    const cleanName = msg.nickname.trim().slice(0, 24) || 'Player';
-    if (!cleanId) {
+    if (typeof msg.playerId !== 'string') {
       this.sendError(ws, 'Missing playerId');
       return;
+    }
+    const cleanId = msg.playerId.trim();
+    const rawNick = typeof msg.nickname === 'string' ? msg.nickname.trim() : '';
+    const cleanName = rawNick.slice(0, 20) || 'Player';
+    if (!PLAYER_ID_REGEX.test(cleanId)) {
+      this.sendError(ws, 'Invalid playerId');
+      return;
+    }
+
+    // If this socket previously joined as another ID, clean up that orphaned record.
+    const prevAtt = ws.deserializeAttachment() as PlayerAttachment | null;
+    if (prevAtt?.id && prevAtt.id !== cleanId) {
+      const stillOwned = this.ctx
+        .getWebSockets()
+        .some((s) => s !== ws && (s.deserializeAttachment() as PlayerAttachment | null)?.id === prevAtt.id);
+      if (!stillOwned) {
+        delete state.players[prevAtt.id];
+      }
     }
 
     const existing = state.players[cleanId];
@@ -375,11 +453,18 @@ export class GameRoom {
     let player: PlayerState;
     if (existing) {
       existing.nickname = cleanName;
+      existing.disconnectedAt = null;
       player = existing;
     } else {
+      if (Object.keys(state.players).length >= MAX_PLAYERS_PER_ROOM) {
+        this.sendError(ws, 'Room is full (max 50 players).');
+        return;
+      }
+      const requestedRole: PlayerRole | undefined =
+        msg.role && VALID_ROLES.includes(msg.role) ? msg.role : undefined;
       const assignedRole: PlayerRole =
         state.phase === 'lobby'
-          ? (msg.role ?? (hasAnyHost ? 'runner' : 'hunter'))
+          ? (requestedRole ?? (hasAnyHost ? 'runner' : 'hunter'))
           : 'spectator';
 
       player = {
@@ -387,6 +472,7 @@ export class GameRoom {
         nickname: cleanName,
         role: assignedRole,
         isHost: !hasAnyHost,
+        disconnectedAt: null,
         itemsRemaining: createInitialItems(),
       };
       state.players[cleanId] = player;
@@ -406,44 +492,101 @@ export class GameRoom {
 
   private applyConfigUpdate(
     state: MatchState,
-    patch: Partial<MatchConfig>,
+    rawPatch: Partial<MatchConfig>,
   ): void {
+    if (!rawPatch || typeof rawPatch !== 'object') return;
+    const patch = rawPatch as Partial<MatchConfig>;
+    const nextMode: GameMode =
+      patch.mode && VALID_GAME_MODES.includes(patch.mode)
+        ? patch.mode
+        : state.config.mode;
+    const nextIsRandom =
+      typeof patch.isRandomMode === 'boolean'
+        ? patch.isRandomMode
+        : Boolean(state.config.isRandomMode);
+    const nextInitialR = clamp(
+      patch.initialZoneRadiusMeters ?? state.config.initialZoneRadiusMeters,
+      100,
+      2000,
+      state.config.initialZoneRadiusMeters,
+    );
+    const nextMinR = clamp(
+      patch.minZoneRadiusMeters ?? state.config.minZoneRadiusMeters,
+      10,
+      nextInitialR,
+      Math.min(60, nextInitialR),
+    );
+    let nextPoly = state.config.customPolygon ?? [];
+    let nextCenter = isValidLatLng(patch.zoneCenter)
+      ? { lat: patch.zoneCenter.lat, lng: patch.zoneCenter.lng }
+      : state.config.zoneCenter;
+
+    if (Array.isArray(patch.customPolygon)) {
+      const sanitized = patch.customPolygon
+        .filter(isValidLatLng)
+        .slice(0, MAX_CUSTOM_POLYGON_POINTS)
+        .map((p) => ({ lat: p.lat, lng: p.lng }));
+      nextPoly = sanitized.length >= 3 ? sanitized : [];
+      if (nextPoly.length >= 3) {
+        nextCenter = polygonCentroid(nextPoly);
+      }
+    }
+
     state.config = {
-      ...state.config,
-      ...patch,
+      mode: nextMode,
+      isRandomMode: nextIsRandom,
       matchDurationLimitSeconds: clamp(
-        patch.matchDurationLimitSeconds ??
-          state.config.matchDurationLimitSeconds ??
-          1800,
+        patch.matchDurationLimitSeconds ?? state.config.matchDurationLimitSeconds ?? 1800,
         300,
         3600,
+        1800,
       ),
       headStartSeconds: clamp(
         patch.headStartSeconds ?? state.config.headStartSeconds,
         10,
         600,
+        120,
       ),
       pingIntervalSeconds: clamp(
         patch.pingIntervalSeconds ?? state.config.pingIntervalSeconds,
         10,
         300,
+        60,
       ),
       zoneShrinkIntervalSeconds: clamp(
-        patch.zoneShrinkIntervalSeconds ??
-          state.config.zoneShrinkIntervalSeconds,
+        patch.zoneShrinkIntervalSeconds ?? state.config.zoneShrinkIntervalSeconds,
         15,
         1800,
+        120,
       ),
-      initialZoneRadiusMeters: clamp(
-        patch.initialZoneRadiusMeters ?? state.config.initialZoneRadiusMeters,
-        100,
-        2000,
+      zoneShrinkAmountMeters: clamp(
+        patch.zoneShrinkAmountMeters ?? state.config.zoneShrinkAmountMeters,
+        0,
+        1000,
+        75,
       ),
+      itemsEnabled:
+        typeof patch.itemsEnabled === 'boolean'
+          ? patch.itemsEnabled
+          : state.config.itemsEnabled,
+      zoneCenter: nextCenter,
+      initialZoneRadiusMeters: nextInitialR,
+      minZoneRadiusMeters: nextMinR,
+      customPolygon: nextPoly,
     };
     state.currentZoneRadiusMeters = state.config.initialZoneRadiusMeters;
   }
 
   private async startMatch(state: MatchState, now: number): Promise<void> {
+    if (state.config.isRandomMode) {
+      const pick =
+        VALID_GAME_MODES[
+          crypto.getRandomValues(new Uint32Array(1))[0] % VALID_GAME_MODES.length
+        ];
+      state.config.mode = pick;
+    }
+
+    state.baseZoneCenter = { ...state.config.zoneCenter };
     state.phase = 'head_start';
     state.startedAt = now;
     state.headStartEndsAt = now + state.config.headStartSeconds * 1000;
@@ -455,6 +598,8 @@ export class GameRoom {
     state.roundEndsAt = now + totalMs;
     state.nextPingAt = undefined;
     state.nextZoneShrinkAt = undefined;
+    state.nextCurfewShiftAt =
+      state.config.mode === 'curfew' ? state.headStartEndsAt + 90_000 : undefined;
     state.currentZoneRadiusMeters = state.config.initialZoneRadiusMeters;
     state.pings = [];
     state.winner = undefined;
@@ -469,12 +614,19 @@ export class GameRoom {
     }
     // 1-5 players: 1 Hunter; 6-10 players: 2 Hunters; +1 Hunter every 5 players.
     const hunterCount = Math.max(1, Math.ceil(playerList.length / 5));
+    state.initialRunnerCount = Math.max(0, playerList.length - hunterCount);
 
     playerList.forEach((player, idx) => {
       player.role = idx < hunterCount ? 'hunter' : 'runner';
       player.outOfBoundsSince = null;
       player.isOutOfBoundsExposed = false;
       player.ghostCloakActive = false;
+      player.devRevealUntil = undefined;
+      player.eliminated = false;
+      player.eliminatedAt = undefined;
+      player.matchedAt = now;
+      player.disconnectedAt = null;
+      player.lastPosition = undefined;
       player.tagCode = String(
         100000 +
           (crypto.getRandomValues(new Uint32Array(1))[0] % 900000),
@@ -489,6 +641,7 @@ export class GameRoom {
       this.syncAttachmentForPlayer(player);
     });
 
+    this.tagFailHistory.clear();
     await this.saveState();
     this.broadcastRoomState(state, now, 'match_started');
     await this.scheduleNextAlarm(state);
@@ -504,10 +657,26 @@ export class GameRoom {
   ): Promise<void> {
     const player = state.players[playerId];
     if (!player) return;
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    if (
+      typeof lat !== 'number' ||
+      typeof lng !== 'number' ||
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180
+    ) {
+      return;
+    }
 
-    if (health) {
-      player.healthDetails = health;
+    if (health && typeof health === 'object') {
+      player.healthDetails = {
+        distanceMeters: clamp(health.distanceMeters, 0, 1_000_000, 0),
+        calories: clamp(health.calories, 0, 100_000, 0),
+        paceKmh: clamp(health.paceKmh, 0, 120, 0),
+        staminaPercent: clamp(health.staminaPercent, 0, 100, 100),
+      };
     }
     player.lastPosition = { lat, lng, updatedAt: now };
 
@@ -515,6 +684,7 @@ export class GameRoom {
 
     if (
       player.role === 'runner' &&
+      !player.eliminated &&
       (state.phase === 'head_start' || state.phase === 'active')
     ) {
       this.updateContinuousZoneRadius(state, now);
@@ -584,12 +754,22 @@ export class GameRoom {
     player: PlayerState,
     now: number,
   ): void {
-    if (!player.lastPosition) return;
-    const distance = haversineDistanceMeters(
-      player.lastPosition,
-      state.config.zoneCenter,
-    );
-    if (distance > state.currentZoneRadiusMeters) {
+    if (!player.lastPosition || player.eliminated) return;
+    let outside: boolean;
+    const poly = state.config.customPolygon;
+    if (poly && poly.length >= 3) {
+      const initR = Math.max(1, state.config.initialZoneRadiusMeters);
+      const factor = clamp(state.currentZoneRadiusMeters / initR, 0.05, 1, 1);
+      const scaled = scalePolygon(poly, factor);
+      outside = !isPointInPolygon(player.lastPosition, scaled);
+    } else {
+      const distance = haversineDistanceMeters(
+        player.lastPosition,
+        state.config.zoneCenter,
+      );
+      outside = distance > state.currentZoneRadiusMeters;
+    }
+    if (outside) {
       if (player.outOfBoundsSince == null) {
         player.outOfBoundsSince = now;
       }
@@ -602,9 +782,15 @@ export class GameRoom {
     }
   }
 
+  private countActiveRunners(state: MatchState): number {
+    return Object.values(state.players).filter(
+      (p) => p.role === 'runner' && !p.eliminated,
+    ).length;
+  }
+
   private reevaluateAllOutOfBounds(state: MatchState, now: number): void {
     for (const player of Object.values(state.players)) {
-      if (player.role === 'runner') {
+      if (player.role === 'runner' && !player.eliminated) {
         this.updateRunnerBounds(state, player, now);
       }
     }
@@ -616,7 +802,7 @@ export class GameRoom {
     consumeGhostCloak: boolean,
   ): void {
     for (const player of Object.values(state.players)) {
-      if (player.role !== 'runner' || !player.lastPosition) continue;
+      if (player.role !== 'runner' || player.eliminated || !player.lastPosition) continue;
 
       if (player.ghostCloakActive) {
         if (consumeGhostCloak) {
@@ -626,7 +812,7 @@ export class GameRoom {
       }
 
       const snapshot: PingSnapshot = {
-        id: `${player.id}-${now}`,
+        id: crypto.randomUUID(),
         playerId: player.id,
         nickname: player.nickname,
         lat: player.lastPosition.lat,
@@ -648,19 +834,25 @@ export class GameRoom {
   ): Promise<void> {
     if (state.phase !== 'head_start' && state.phase !== 'active') return;
     const player = state.players[playerId];
-    if (!player || player.role !== 'runner') return;
+    if (!player || player.role !== 'runner' || player.eliminated) return;
 
-    player.role = state.config.mode === 'outbreak' ? 'hunter' : 'spectator';
+    player.eliminatedAt = now;
     player.outOfBoundsSince = null;
     player.isOutOfBoundsExposed = false;
     player.ghostCloakActive = false;
+    if (state.config.mode === 'outbreak') {
+      player.role = 'hunter';
+      player.eliminated = true;
+    } else if (state.config.mode === 'imposter') {
+      player.role = 'spectator';
+      player.eliminated = true;
+    } else {
+      player.role = 'spectator';
+      player.eliminated = true;
+    }
     this.syncAttachmentForPlayer(player);
 
-    const remainingRunners = Object.values(state.players).filter(
-      (p) => p.role === 'runner',
-    );
-
-    if (remainingRunners.length === 0) {
+    if (this.countActiveRunners(state) === 0) {
       await this.endMatch(
         state,
         'hunters',
@@ -688,16 +880,28 @@ export class GameRoom {
     if (state.phase !== 'head_start' && state.phase !== 'active') return;
     const hunter = state.players[hunterId];
     if (!hunter || hunter.role !== 'hunter') return;
+    if (typeof rawCode !== 'string') return;
+
+    const fails = (this.tagFailHistory.get(hunterId) ?? []).filter(
+      (ts) => now - ts < TAG_FAIL_WINDOW_MS,
+    );
+    if (fails.length >= MAX_TAG_FAILS_WINDOW) {
+      this.sendError(ws, 'Too many wrong codes — wait a few seconds.');
+      return;
+    }
 
     const cleanCode = rawCode.trim();
     const target = Object.values(state.players).find(
-      (p) => p.role === 'runner' && p.tagCode === cleanCode,
+      (p) => p.role === 'runner' && !p.eliminated && p.tagCode === cleanCode,
     );
     if (!target) {
+      fails.push(now);
+      this.tagFailHistory.set(hunterId, fails);
       this.sendError(ws, 'Invalid or inactive Runner Tag Code.');
       return;
     }
 
+    this.tagFailHistory.delete(hunterId);
     await this.handleTagSelf(state, target.id, now);
   }
 
@@ -708,7 +912,7 @@ export class GameRoom {
     passcode: string,
     now: number,
   ): Promise<void> {
-    if (passcode.trim() !== '0811') return;
+    if (typeof passcode !== 'string' || passcode.trim() !== '0811') return;
     const player = state.players[playerId];
     if (!player) return;
 
@@ -764,7 +968,7 @@ export class GameRoom {
       if (player.role !== 'runner' || !player.lastPosition) return;
       player.itemsRemaining.decoy -= 1;
       state.pings.push({
-        id: `decoy-${player.id}-${now}`,
+        id: crypto.randomUUID(),
         playerId: player.id,
         nickname: player.nickname,
         lat: player.lastPosition.lat,
@@ -803,9 +1007,10 @@ export class GameRoom {
       return;
     }
 
-    const cleanText = msg.text?.trim().slice(0, 160);
+    const cleanText =
+      typeof msg.text === 'string' ? msg.text.trim().slice(0, 160) : undefined;
     const cleanAudio =
-      msg.audioBase64 && msg.audioBase64.length <= 260_000
+      typeof msg.audioBase64 === 'string' && msg.audioBase64.length <= 260_000
         ? msg.audioBase64
         : undefined;
     if (!cleanText && !cleanAudio) return;
@@ -863,11 +1068,17 @@ export class GameRoom {
 
   private async resetToLobby(state: MatchState, now: number): Promise<void> {
     state.phase = 'lobby';
+    if (state.baseZoneCenter) {
+      state.config.zoneCenter = { ...state.baseZoneCenter };
+      state.baseZoneCenter = undefined;
+    }
     state.startedAt = undefined;
     state.headStartEndsAt = undefined;
     state.roundEndsAt = undefined;
     state.nextPingAt = undefined;
     state.nextZoneShrinkAt = undefined;
+    state.nextCurfewShiftAt = undefined;
+    state.initialRunnerCount = undefined;
     state.currentZoneRadiusMeters = state.config.initialZoneRadiusMeters;
     state.pings = [];
     state.winner = undefined;
@@ -881,10 +1092,18 @@ export class GameRoom {
       player.outOfBoundsSince = null;
       player.isOutOfBoundsExposed = false;
       player.ghostCloakActive = false;
+      player.devRevealUntil = undefined;
+      player.tagCode = undefined;
+      player.eliminated = false;
+      player.eliminatedAt = undefined;
+      player.matchedAt = undefined;
+      player.lastPosition = undefined;
+      player.healthDetails = undefined;
       player.itemsRemaining = createInitialItems();
       this.syncAttachmentForPlayer(player);
     }
 
+    this.tagFailHistory.clear();
     await this.ctx.storage.deleteAlarm();
     await this.saveState();
     this.broadcastRoomState(state, now);
@@ -892,27 +1111,39 @@ export class GameRoom {
 
   private async handleDisconnect(ws: WebSocket): Promise<void> {
     const attachment = ws.deserializeAttachment() as PlayerAttachment | null;
-    const sockets = this.ctx.getWebSockets();
+    const otherSockets = this.ctx.getWebSockets().filter((s) => s !== ws);
 
     // Safety guard: when all players disconnect, cancel alarms and wipe storage.
-    if (sockets.length === 0) {
+    if (otherSockets.length === 0) {
       await this.cleanupRoom();
       return;
     }
 
-    if (!attachment?.id || !this.state) return;
+    if (!attachment?.id) return;
+    const state = await this.ensureState();
+    const player = state.players[attachment.id];
+    if (!player) return;
 
-    const stillConnected = sockets.some((s) => {
+    const stillConnected = otherSockets.some((s) => {
       const att = s.deserializeAttachment() as PlayerAttachment | null;
       return att?.id === attachment.id;
     });
 
     if (!stillConnected) {
-      const wasHost = this.state.players[attachment.id]?.isHost;
-      delete this.state.players[attachment.id];
+      if (state.phase === 'head_start' || state.phase === 'active') {
+        // Keep player alive during a short grace period so brief cellular drops
+        // do not wipe tagCode/items/role or demote them to spectator.
+        player.disconnectedAt = Date.now();
+        await this.saveState();
+        await this.scheduleNextAlarm(state);
+        return;
+      }
+
+      const wasHost = player.isHost;
+      delete state.players[attachment.id];
 
       if (wasHost) {
-        const nextHost = Object.values(this.state.players)[0];
+        const nextHost = Object.values(state.players)[0];
         if (nextHost) {
           nextHost.isHost = true;
           this.syncAttachmentForPlayer(nextHost);
@@ -920,7 +1151,7 @@ export class GameRoom {
       }
 
       await this.saveState();
-      this.broadcastRoomState(this.state, Date.now());
+      this.broadcastRoomState(state, Date.now());
     }
   }
 
@@ -928,6 +1159,7 @@ export class GameRoom {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.state = null;
+    this.tagFailHistory.clear();
   }
 
   private async scheduleNextAlarm(state: MatchState): Promise<void> {
@@ -955,14 +1187,20 @@ export class GameRoom {
     if (state.phase === 'active') {
       if (state.nextPingAt) candidates.push(state.nextPingAt);
       if (state.nextZoneShrinkAt) candidates.push(state.nextZoneShrinkAt);
+      if (state.nextCurfewShiftAt) candidates.push(state.nextCurfewShiftAt);
+      candidates.push(Math.max(Date.now(), this.lastOobTickAt) + OOB_TICK_MS);
     }
 
     for (const player of Object.values(state.players)) {
       if (player.devRevealUntil != null) {
         candidates.push(player.devRevealUntil);
       }
+      if (player.disconnectedAt != null) {
+        candidates.push(player.disconnectedAt + DISCONNECT_GRACE_MS);
+      }
       if (
         player.role === 'runner' &&
+        !player.eliminated &&
         player.outOfBoundsSince != null &&
         !player.isOutOfBoundsExposed
       ) {
@@ -1035,6 +1273,7 @@ export class GameRoom {
   }
 }
 
-function clamp(val: number, min: number, max: number): number {
+function clamp(val: number, min: number, max: number, fallback = min): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
   return Math.max(min, Math.min(max, val));
 }

@@ -45,6 +45,7 @@ export interface MatchConfig {
   zoneCenter: LatLng;
   initialZoneRadiusMeters: number;
   minZoneRadiusMeters: number;
+  customPolygon?: LatLng[];
 }
 
 export interface PingSnapshot {
@@ -72,6 +73,14 @@ export interface PlayerState extends PlayerAttachment {
   ghostCloakActive?: boolean;
   devRevealUntil?: number;
   tagCode?: string;
+  /** Internal only: tracks elimination in imposter mode without changing visible role. */
+  eliminated?: boolean;
+  /** Internal only: disconnect grace period tracking. */
+  disconnectedAt?: number | null;
+  /** Internal only: timestamp when player was tagged/eliminated. */
+  eliminatedAt?: number;
+  /** Internal only: timestamp when player joined the match. */
+  matchedAt?: number;
   healthDetails?: HealthDetails;
   itemsRemaining: Record<TacticalItemType, number>;
 }
@@ -80,11 +89,14 @@ export interface MatchState {
   roomCode: string;
   phase: RoomPhase;
   config: MatchConfig;
+  baseZoneCenter?: LatLng;
+  initialRunnerCount?: number;
   startedAt?: number;
   headStartEndsAt?: number;
   roundEndsAt?: number;
   nextPingAt?: number;
   nextZoneShrinkAt?: number;
+  nextCurfewShiftAt?: number;
   currentZoneRadiusMeters: number;
   players: Record<string, PlayerState>;
   pings: PingSnapshot[];
@@ -114,17 +126,33 @@ export interface ClientPingView {
   ageSeconds: number;
 }
 
+export interface ClientSelfView {
+  id: string;
+  nickname: string;
+  role: PlayerRole;
+  isHost: boolean;
+  lastPosition?: PlayerPosition;
+  outOfBoundsSince?: number | null;
+  isOutOfBoundsExposed?: boolean;
+  ghostCloakActive?: boolean;
+  tagCode?: string;
+  eliminated?: boolean;
+  healthDetails?: HealthDetails;
+  itemsRemaining: Record<TacticalItemType, number>;
+}
+
 export interface ClientRoomView {
   roomCode: string;
   phase: RoomPhase;
   config: MatchConfig;
+  initialRunnerCount?: number;
   startedAt?: number;
   headStartEndsAt?: number;
   roundEndsAt?: number;
   nextPingAt?: number;
   nextZoneShrinkAt?: number;
   currentZoneRadiusMeters: number;
-  self: PlayerState;
+  self: ClientSelfView;
   players: ClientPlayerView[];
   pings: ClientPingView[];
   winner?: 'runners' | 'hunters';
@@ -201,7 +229,22 @@ export const DEFAULT_MATCH_CONFIG: MatchConfig = {
   zoneCenter: { lat: 37.7749, lng: -122.4194 },
   initialZoneRadiusMeters: 500,
   minZoneRadiusMeters: 60,
+  customPolygon: [],
 };
+
+export const VALID_GAME_MODES: ReadonlyArray<GameMode> = [
+  'classic',
+  'outbreak',
+  'imposter',
+  'mrx',
+  'curfew',
+];
+
+export const VALID_ROLES: ReadonlyArray<PlayerRole> = [
+  'runner',
+  'hunter',
+  'spectator',
+];
 
 export function createInitialItems(): Record<TacticalItemType, number> {
   return {

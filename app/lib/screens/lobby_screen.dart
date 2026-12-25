@@ -25,6 +25,7 @@ class LobbyScreen extends StatefulWidget {
 class _LobbyScreenState extends State<LobbyScreen> {
   String _preset = 'Standard';
   bool _navigatedToMatch = false;
+  bool _didAutoCenterGps = false;
 
   @override
   void initState() {
@@ -34,18 +35,42 @@ class _LobbyScreenState extends State<LobbyScreen> {
   }
 
   Future<void> _centerZoneOnCurrentGpsIfHost() async {
+    if (_didAutoCenterGps) return;
+    final initialState = widget.controller.state;
+    if (initialState != null) {
+      if (!initialState.self.isHost ||
+          initialState.config.customPolygon.isNotEmpty) {
+        return;
+      }
+    }
+    _didAutoCenterGps = true;
     try {
       var perm = await Geolocator.checkPermission();
+      if (!mounted) return;
       if (perm == LocationPermission.denied) {
         perm = await Geolocator.requestPermission();
+        if (!mounted) return;
       }
       if (perm == LocationPermission.denied ||
           perm == LocationPermission.deniedForever) {
         return;
       }
-      final pos = await Geolocator.getCurrentPosition();
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          timeLimit: Duration(seconds: 8),
+        ),
+      );
+      if (!mounted) return;
       final state = widget.controller.state;
-      if (state != null && state.self.isHost) {
+      // Only auto-center when the zone is still at the default SF coordinate.
+      final isDefaultCenter = state != null &&
+          (state.config.zoneCenter.lat - 37.7749).abs() < 0.0001 &&
+          (state.config.zoneCenter.lng + 122.4194).abs() < 0.0001;
+      if (state != null &&
+          state.self.isHost &&
+          state.phase == RoomPhase.lobby &&
+          state.config.customPolygon.isEmpty &&
+          isDefaultCenter) {
         await widget.controller.updateConfig(
           state.config.copyWith(
             zoneCenter: GeoPoint(lat: pos.latitude, lng: pos.longitude),
@@ -303,25 +328,31 @@ class _LobbyScreenState extends State<LobbyScreen> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(
-                            Icons.wifi_off_rounded,
+                          Icon(
+                            widget.controller.isConnected
+                                ? Icons.error_outline_rounded
+                                : Icons.wifi_off_rounded,
                             size: 44,
                             color: ShadowTheme.warningAmber,
                           ),
                           const SizedBox(height: 12),
-                          const Text(
-                            'You are offline',
-                            style: TextStyle(
+                          Text(
+                            widget.controller.isConnected
+                                ? 'Could not join lobby'
+                                : 'You are offline',
+                            style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w900,
                               color: ShadowTheme.warningAmber,
                             ),
                           ),
                           const SizedBox(height: 6),
-                          const Text(
-                            'Connect to mobile data or Wi-Fi to join this match.',
+                          Text(
+                            widget.controller.isConnected
+                                ? 'Please check the code and try again.'
+                                : 'Connect to mobile data or Wi-Fi to join this match.',
                             textAlign: TextAlign.center,
-                            style: TextStyle(
+                            style: const TextStyle(
                               color: ShadowTheme.textSecondary,
                               fontSize: 13,
                             ),

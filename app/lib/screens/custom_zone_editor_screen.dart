@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../models/game_models.dart';
+import '../services/geo_math.dart';
 import '../services/stats_service.dart';
 import '../theme/shadow_theme.dart';
 
@@ -54,13 +55,16 @@ class _CustomZoneEditorScreenState extends State<CustomZoneEditorScreen> {
   late double _radiusMeters;
   int? _drawingPointer;
   late List<LatLng> _points;
+  List<LatLng> _backupPoints = [];
+  bool _clearedOnDrag = false;
+  Offset? _drawStartPt;
   Offset? _lastScreenPt;
 
   @override
   void initState() {
     super.initState();
     _circleCenter = LatLng(widget.initialCenter.lat, widget.initialCenter.lng);
-    _radiusMeters = widget.initialRadiusMeters.clamp(100, 5000).toDouble();
+    _radiusMeters = widget.initialRadiusMeters.clamp(100, 2000).toDouble();
     _points =
         widget.initialPolygon.map((p) => LatLng(p.lat, p.lng)).toList();
     _tool = widget.readOnly
@@ -160,14 +164,21 @@ class _CustomZoneEditorScreenState extends State<CustomZoneEditorScreen> {
     }
   }
 
+  @override
+  void dispose() {
+    _mapController.dispose();
+    super.dispose();
+  }
+
   void _onPointerDown(PointerDownEvent e) {
     if (widget.readOnly || _tool != _EditorTool.draw || _drawingPointer != null) {
       return;
     }
     _drawingPointer = e.pointer;
-    _points = [];
-    _lastScreenPt = null;
-    _addPointFromScreen(e.localPosition, force: true);
+    _drawStartPt = e.localPosition;
+    _backupPoints = List<LatLng>.from(_points);
+    _clearedOnDrag = false;
+    _lastScreenPt = e.localPosition;
   }
 
   void _onPointerMove(PointerMoveEvent e) {
@@ -176,12 +187,28 @@ class _CustomZoneEditorScreenState extends State<CustomZoneEditorScreen> {
         e.pointer != _drawingPointer) {
       return;
     }
+    if (!_clearedOnDrag) {
+      if (_drawStartPt != null &&
+          (e.localPosition - _drawStartPt!).distance < 6.0) {
+        return;
+      }
+      _clearedOnDrag = true;
+      _points = [];
+      _lastScreenPt = null;
+      if (_drawStartPt != null) {
+        _addPointFromScreen(_drawStartPt!, force: true);
+      }
+    }
     _addPointFromScreen(e.localPosition);
   }
 
   void _onPointerUpOrCancel(PointerEvent e) {
     if (e.pointer == _drawingPointer) {
+      if (!_clearedOnDrag && _backupPoints.isNotEmpty) {
+        _points = _backupPoints;
+      }
       _drawingPointer = null;
+      _drawStartPt = null;
       _lastScreenPt = null;
     }
   }
@@ -205,15 +232,34 @@ class _CustomZoneEditorScreenState extends State<CustomZoneEditorScreen> {
     return '${diam.round()}m across';
   }
 
+  LatLng _initialMapCenter() {
+    if (_points.length >= 3) {
+      final (cLat, cLng) = polygonCentroid(
+        _points.map((p) => (p.latitude, p.longitude)).toList(),
+      );
+      return LatLng(cLat, cLng);
+    }
+    return _circleCenter;
+  }
+
   void _save() {
     final useCustom = _points.length >= 3 && _tool != _EditorTool.circle;
+    final GeoPoint center;
+    if (useCustom) {
+      final (cLat, cLng) = polygonCentroid(
+        _points.map((p) => (p.latitude, p.longitude)).toList(),
+      );
+      center = GeoPoint(lat: cLat, lng: cLng);
+    } else {
+      center = GeoPoint(
+        lat: _circleCenter.latitude,
+        lng: _circleCenter.longitude,
+      );
+    }
     Navigator.of(context).pop(
       ZoneEditResult(
-        center: GeoPoint(
-          lat: _circleCenter.latitude,
-          lng: _circleCenter.longitude,
-        ),
-        radiusMeters: _radiusMeters,
+        center: center,
+        radiusMeters: _radiusMeters.clamp(100, 2000),
         customPolygon: useCustom
             ? _points
                 .map((p) => GeoPoint(lat: p.latitude, lng: p.longitude))
@@ -245,7 +291,7 @@ class _CustomZoneEditorScreenState extends State<CustomZoneEditorScreen> {
                 mapController: _mapController,
                 options: MapOptions(
                   backgroundColor: Colors.transparent,
-                  initialCenter: _circleCenter,
+                  initialCenter: _initialMapCenter(),
                   initialZoom: 15.0,
                   minZoom: 3,
                   maxZoom: 19,
@@ -578,10 +624,10 @@ class _CustomZoneEditorScreenState extends State<CustomZoneEditorScreen> {
                                 ),
                                 Expanded(
                                   child: Slider(
-                                    value: _radiusMeters,
+                                    value: _radiusMeters.clamp(100, 2000),
                                     min: 100,
-                                    max: 5000,
-                                    divisions: 49,
+                                    max: 2000,
+                                    divisions: 19,
                                     activeColor: ShadowTheme.signalRed,
                                     onChanged: (v) =>
                                         setState(() => _radiusMeters = v),

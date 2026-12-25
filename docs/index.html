@@ -756,7 +756,7 @@
           <a class="hide-sm" href="#how">How It Works</a>
           <a class="hide-sm" href="#faq">FAQ</a>
           <span class="status-pill" id="arena-status"><i></i><span>Checking…</span></span>
-          <span class="version-pill" id="nav-version">v1.2.0</span>
+          <span class="version-pill" id="nav-version">v1.4.7</span>
         </div>
       </nav>
     </header>
@@ -955,7 +955,7 @@
       <div class="steps" id="steps-grid">
         <div class="step spotlight reveal"><div class="step-num">01</div><h3>Host or Join</h3><p>Create a 6-digit room and invite your squad to join real-world multiplayer.</p></div>
         <div class="step spotlight reveal"><div class="step-num">02</div><h3>Draw the Zone</h3><p>Sketch a freehand polygon or circle on satellite maps. Stray out 30s and GPS shows.</p></div>
-        <div class="step spotlight reveal"><div class="step-num">03</div><h3>Auto Teams</h3><p>1 Hunter per 5 Runners automatically across 5 modes or locked Random (min 3 players).</p></div>
+        <div class="step spotlight reveal"><div class="step-num">03</div><h3>Auto Teams</h3><p>1 Hunter per 5 players automatically across 5 modes or locked Random (min 3 players).</p></div>
         <div class="step spotlight reveal"><div class="step-num">04</div><h3>Head Start</h3><p>Runners scatter and hide while Hunters wait at base for the countdown.</p></div>
         <div class="step spotlight reveal"><div class="step-num">05</div><h3>Radar Pings</h3><p>Periodic snapshots reveal Runner positions—counter with Ghost Cloak or Decoy.</p></div>
         <div class="step spotlight reveal"><div class="step-num">06</div><h3>Shrink &amp; Radio</h3><p>The safe zone tightens with the match timer while squads coordinate on Walkie-Talkie.</p></div>
@@ -975,7 +975,7 @@
         </div>
         <div class="faq-item">
           <button class="faq-q" type="button">Do players need an account to play?<span class="plus">+</span></button>
-          <div class="faq-a"><div>No. Type a nickname and host or join a 6-letter room code right away. Signing in is optional and only used to sync stats across devices.</div></div>
+          <div class="faq-a"><div>No. Type a nickname and host or join a 6-digit room code right away. Signing in is optional and only used to sync stats across devices.</div></div>
         </div>
         <div class="faq-item">
           <button class="faq-q" type="button">What if a player forgets their password?<span class="plus">+</span></button>
@@ -1080,9 +1080,13 @@
 
     beats.forEach((b, idx) => {
       b.addEventListener('click', () => {
-        const total = Math.max(1, stageEl.offsetHeight - window.innerHeight);
-        const top = stageEl.offsetTop + (idx / 2.2) * total;
-        window.scrollTo({ top, behavior: 'smooth' });
+        if (window.innerWidth <= 900) {
+          targetScrub = idx / 2;
+        } else {
+          const total = Math.max(1, stageEl.offsetHeight - window.innerHeight);
+          const top = stageEl.offsetTop + (idx / 2.2) * total;
+          window.scrollTo({ top, behavior: 'smooth' });
+        }
       });
     });
 
@@ -1131,14 +1135,16 @@
     const rCard = document.getElementById('random-card');
     const rBadges = ['MYSTERY', 'SEALED', 'LOCKED', 'REDACTED', 'HIDDEN'];
     let randomBurst = 0;
+    let randomSpin = null;
     function rollRandomCard() {
+      if (randomSpin) clearInterval(randomSpin);
       randomBurst = 1.0;
-      const preview = ['CLASSIC?', 'OUTBREAK?', 'IMPOSTER?', 'MR. X?', 'CURFEW?'];
+      const preview = ['CLASSIC?', 'INFECTION?', 'IMPOSTER?', 'MR. X?', 'CURFEW?'];
       let step = 0;
-      const spin = setInterval(() => {
+      randomSpin = setInterval(() => {
         rBadge.textContent = pick(preview);
         step++;
-        if (step >= 6) { clearInterval(spin); rBadge.textContent = pick(rBadges); scrambleText(rTitle, 'Random ???', 26); }
+        if (step >= 6) { clearInterval(randomSpin); randomSpin = null; rBadge.textContent = pick(rBadges); scrambleText(rTitle, 'Random ???', 26); }
       }, 85);
       rHint.textContent = `Seed 0x${Math.floor(rand(0x1000, 0xFFFF)).toString(16).toUpperCase()}`;
     }
@@ -1512,14 +1518,23 @@
         modal.setAttribute('aria-hidden', 'false');
       });
     });
-    document.getElementById('m-close').addEventListener('click', () => modal.classList.remove('show'));
-    modal.addEventListener('click', e => { if (e.target === modal) modal.classList.remove('show'); });
+    function closeModal() {
+      modal.classList.remove('show');
+      modal.setAttribute('aria-hidden', 'true');
+    }
+    document.getElementById('m-close').addEventListener('click', closeModal);
+    modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && modal.classList.contains('show')) closeModal(); });
 
     // 13. Copy Link, Health Ping & Latest GitHub Release
     const copyBtn = document.getElementById('copy-link-btn');
-    copyBtn.addEventListener('click', () => {
-      navigator.clipboard?.writeText(location.href).catch(() => {});
-      copyBtn.textContent = 'Link Copied ✓';
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(location.href);
+        copyBtn.textContent = 'Link Copied ✓';
+      } catch {
+        copyBtn.textContent = 'Copy Failed';
+      }
       setTimeout(() => (copyBtn.textContent = 'Copy Site Link'), 1800);
     });
 
@@ -1544,7 +1559,7 @@
         const apk = (data.assets || []).find(a => (a.name || '').endsWith('.apk'));
         const btn = document.getElementById('download-btn');
         const meta = document.getElementById('release-meta');
-        if (apk && apk.browser_download_url) {
+        if (apk && typeof apk.browser_download_url === 'string' && apk.browser_download_url.startsWith('https://')) {
           btn.href = apk.browser_download_url;
           const mb = apk.size ? ` · ${(apk.size / (1024 * 1024)).toFixed(1)} MB` : '';
           btn.textContent = `Download APK (${data.tag_name})`;

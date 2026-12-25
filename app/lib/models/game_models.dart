@@ -113,10 +113,14 @@ class GeoPoint {
   const GeoPoint({required this.lat, required this.lng, this.updatedAt});
 
   factory GeoPoint.fromJson(Map<String, dynamic> json) {
+    final rawLat = json['lat'];
+    final rawLng = json['lng'];
+    final lat = rawLat is num && rawLat.isFinite ? rawLat.toDouble() : 37.7749;
+    final lng = rawLng is num && rawLng.isFinite ? rawLng.toDouble() : -122.4194;
     return GeoPoint(
-      lat: (json['lat'] as num).toDouble(),
-      lng: (json['lng'] as num).toDouble(),
-      updatedAt: (json['updatedAt'] as num?)?.toInt(),
+      lat: lat,
+      lng: lng,
+      updatedAt: json['updatedAt'] is num ? (json['updatedAt'] as num).toInt() : null,
     );
   }
 
@@ -203,15 +207,22 @@ class MatchConfig {
       zoneShrinkAmountMeters:
           (json['zoneShrinkAmountMeters'] as num?)?.toInt() ?? 75,
       itemsEnabled: json['itemsEnabled'] as bool? ?? true,
-      zoneCenter: json['zoneCenter'] != null
+      zoneCenter: json['zoneCenter'] is Map<String, dynamic>
           ? GeoPoint.fromJson(json['zoneCenter'] as Map<String, dynamic>)
           : const GeoPoint(lat: 37.7749, lng: -122.4194),
       initialZoneRadiusMeters:
-          (json['initialZoneRadiusMeters'] as num?)?.toDouble() ?? 500,
+          json['initialZoneRadiusMeters'] is num
+              ? (json['initialZoneRadiusMeters'] as num).toDouble()
+              : 500,
       minZoneRadiusMeters:
-          (json['minZoneRadiusMeters'] as num?)?.toDouble() ?? 60,
-      customPolygon: (json['customPolygon'] as List<dynamic>? ?? const [])
-          .map((e) => GeoPoint.fromJson(e as Map<String, dynamic>))
+          json['minZoneRadiusMeters'] is num
+              ? (json['minZoneRadiusMeters'] as num).toDouble()
+              : 60,
+      customPolygon: (json['customPolygon'] is List
+              ? json['customPolygon'] as List<dynamic>
+              : const <dynamic>[])
+          .whereType<Map<String, dynamic>>()
+          .map(GeoPoint.fromJson)
           .toList(),
     );
   }
@@ -228,8 +239,8 @@ class MatchConfig {
         'zoneCenter': zoneCenter.toJson(),
         'initialZoneRadiusMeters': initialZoneRadiusMeters,
         'minZoneRadiusMeters': minZoneRadiusMeters,
-        if (customPolygon.isNotEmpty)
-          'customPolygon': customPolygon.map((p) => p.toJson()).toList(),
+        // Always emit customPolygon so clearing it to [] reverts back to a circle server-side.
+        'customPolygon': customPolygon.map((p) => p.toJson()).toList(),
       };
 }
 
@@ -289,25 +300,31 @@ class PlayerView {
   });
 
   factory PlayerView.fromJson(Map<String, dynamic> json) {
-    final rawItems = json['itemsRemaining'] as Map<String, dynamic>?;
+    final rawItems = json['itemsRemaining'];
+    final itemsMap = <String, int>{};
+    if (rawItems is Map) {
+      rawItems.forEach((k, v) {
+        if (k is String && v is num) {
+          itemsMap[k] = v.toInt();
+        }
+      });
+    }
     return PlayerView(
-      id: json['id'] as String,
-      nickname: json['nickname'] as String? ?? 'Player',
+      id: json['id'] is String ? json['id'] as String : '',
+      nickname: json['nickname'] is String ? json['nickname'] as String : 'Player',
       role: PlayerRole.fromWire(json['role'] as String?),
       isHost: json['isHost'] as bool? ?? false,
-      lastPosition: json['lastPosition'] != null
+      lastPosition: json['lastPosition'] is Map<String, dynamic>
           ? GeoPoint.fromJson(json['lastPosition'] as Map<String, dynamic>)
           : null,
       isOutOfBoundsExposed: json['isOutOfBoundsExposed'] as bool? ?? false,
       ghostCloakActive: json['ghostCloakActive'] as bool? ?? false,
-      tagCode: json['tagCode'] as String?,
-      healthDetails: json['healthDetails'] != null
+      tagCode: json['tagCode'] is String ? json['tagCode'] as String : null,
+      healthDetails: json['healthDetails'] is Map<String, dynamic>
           ? HealthDetails.fromJson(
               json['healthDetails'] as Map<String, dynamic>)
           : const HealthDetails(),
-      itemsRemaining: rawItems != null
-          ? rawItems.map((k, v) => MapEntry(k, (v as num).toInt()))
-          : const {},
+      itemsRemaining: itemsMap,
     );
   }
 }
@@ -333,19 +350,27 @@ class PingSnapshot {
 
   factory PingSnapshot.fromJson(Map<String, dynamic> json) {
     return PingSnapshot(
-      id: json['id'] as String,
-      playerId: json['playerId'] as String,
-      nickname: json['nickname'] as String? ?? 'Runner',
-      lat: (json['lat'] as num).toDouble(),
-      lng: (json['lng'] as num).toDouble(),
-      timestamp: (json['timestamp'] as num).toInt(),
-      ageSeconds: (json['ageSeconds'] as num?)?.toInt() ?? 0,
+      id: json['id'] is String ? json['id'] as String : '',
+      playerId: json['playerId'] is String ? json['playerId'] as String : '',
+      nickname: json['nickname'] is String ? json['nickname'] as String : 'Runner',
+      lat: json['lat'] is num ? (json['lat'] as num).toDouble() : 0,
+      lng: json['lng'] is num ? (json['lng'] as num).toDouble() : 0,
+      timestamp: json['timestamp'] is num ? (json['timestamp'] as num).toInt() : 0,
+      ageSeconds: json['ageSeconds'] is num ? (json['ageSeconds'] as num).toInt() : 0,
     );
   }
 
+  String ageLabelAt(int nowMs) {
+    final sec = ((nowMs - timestamp) / 1000).floor().clamp(0, 86400);
+    if (sec < 60) return '${sec}s ago';
+    final mins = sec ~/ 60;
+    return '${mins}m ago';
+  }
+
   String get ageLabel {
-    if (ageSeconds < 60) return '${ageSeconds}s ago';
-    final mins = ageSeconds ~/ 60;
+    final sec = ageSeconds < 0 ? 0 : ageSeconds;
+    if (sec < 60) return '${sec}s ago';
+    final mins = sec ~/ 60;
     return '${mins}m ago';
   }
 }
@@ -391,6 +416,7 @@ class RoomState {
   final String roomCode;
   final RoomPhase phase;
   final MatchConfig config;
+  final int? initialRunnerCount;
   final int? startedAt;
   final int? headStartEndsAt;
   final int? roundEndsAt;
@@ -408,6 +434,7 @@ class RoomState {
     required this.roomCode,
     required this.phase,
     required this.config,
+    this.initialRunnerCount,
     this.startedAt,
     this.headStartEndsAt,
     this.roundEndsAt,
@@ -426,20 +453,40 @@ class RoomState {
     return RoomState(
       roomCode: json['roomCode'] as String? ?? 'SHADOW',
       phase: RoomPhase.fromWire(json['phase'] as String?),
-      config: MatchConfig.fromJson(json['config'] as Map<String, dynamic>),
+      config: json['config'] is Map<String, dynamic>
+          ? MatchConfig.fromJson(json['config'] as Map<String, dynamic>)
+          : const MatchConfig(),
+      initialRunnerCount: json['initialRunnerCount'] is num
+          ? (json['initialRunnerCount'] as num).toInt()
+          : null,
       startedAt: (json['startedAt'] as num?)?.toInt(),
       headStartEndsAt: (json['headStartEndsAt'] as num?)?.toInt(),
       roundEndsAt: (json['roundEndsAt'] as num?)?.toInt(),
       nextPingAt: (json['nextPingAt'] as num?)?.toInt(),
       nextZoneShrinkAt: (json['nextZoneShrinkAt'] as num?)?.toInt(),
       currentZoneRadiusMeters:
-          (json['currentZoneRadiusMeters'] as num?)?.toDouble() ?? 500,
-      self: PlayerView.fromJson(json['self'] as Map<String, dynamic>),
-      players: (json['players'] as List<dynamic>? ?? const [])
-          .map((e) => PlayerView.fromJson(e as Map<String, dynamic>))
+          json['currentZoneRadiusMeters'] is num
+              ? (json['currentZoneRadiusMeters'] as num).toDouble()
+              : 500,
+      self: json['self'] is Map<String, dynamic>
+          ? PlayerView.fromJson(json['self'] as Map<String, dynamic>)
+          : const PlayerView(
+              id: '',
+              nickname: 'Player',
+              role: PlayerRole.runner,
+              isHost: false,
+            ),
+      players: (json['players'] is List
+              ? json['players'] as List<dynamic>
+              : const <dynamic>[])
+          .whereType<Map<String, dynamic>>()
+          .map(PlayerView.fromJson)
           .toList(),
-      pings: (json['pings'] as List<dynamic>? ?? const [])
-          .map((e) => PingSnapshot.fromJson(e as Map<String, dynamic>))
+      pings: (json['pings'] is List
+              ? json['pings'] as List<dynamic>
+              : const <dynamic>[])
+          .whereType<Map<String, dynamic>>()
+          .map(PingSnapshot.fromJson)
           .toList(),
       winner: json['winner'] as String?,
       endedReason: json['endedReason'] as String?,

@@ -9,7 +9,7 @@ const String defaultWorkerWsUrl =
 const int appStorageVersion = 1;
 
 /// Display version label.
-const String appVersionLabel = 'v1.4.6';
+const String appVersionLabel = 'v1.4.7';
 
 /// GitHub repository slug used for in-app release update checks.
 const String githubRepoSlug = 'Sriram2010-Coder/ShadowTag';
@@ -17,22 +17,28 @@ const String githubRepoSlug = 'Sriram2010-Coder/ShadowTag';
 /// HTTP base URL derived from the WebSocket URL for account & stats sync.
 String get workerHttpBaseUrl {
   final trimmed = defaultWorkerWsUrl.trim().replaceAll(RegExp(r'/+$'), '');
-  if (trimmed.startsWith('wss://')) {
-    return trimmed.replaceFirst('wss://', 'https://');
+  final lower = trimmed.toLowerCase();
+  if (lower.startsWith('wss://')) {
+    return 'https://${trimmed.substring(6)}';
   }
-  if (trimmed.startsWith('ws://')) {
-    return trimmed.replaceFirst('ws://', 'http://');
+  if (lower.startsWith('ws://')) {
+    return 'http://${trimmed.substring(5)}';
   }
   return trimmed;
 }
 
-/// Builds the WebSocket URI for a 6-letter room code.
+/// Builds the WebSocket URI for a 6-digit room code.
 Uri buildRoomWebSocketUri(String baseUrl, String roomCode) {
   final trimmed = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
-  final normalized = trimmed.startsWith('http://')
-      ? trimmed.replaceFirst('http://', 'ws://')
-      : trimmed.startsWith('https://')
-          ? trimmed.replaceFirst('https://', 'wss://')
-          : trimmed;
-  return Uri.parse('$normalized/room/${roomCode.toUpperCase()}/ws');
+  final lower = trimmed.toLowerCase();
+  final String normalized;
+  if (lower.startsWith('http://')) {
+    normalized = 'ws://${trimmed.substring(7)}';
+  } else if (lower.startsWith('https://')) {
+    normalized = 'wss://${trimmed.substring(8)}';
+  } else {
+    normalized = trimmed;
+  }
+  final safeCode = Uri.encodeComponent(roomCode.trim().toUpperCase());
+  return Uri.parse('$normalized/room/$safeCode/ws');
 }

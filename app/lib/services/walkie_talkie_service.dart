@@ -5,27 +5,39 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
 
 class WalkieTalkieService {
+  static const int _maxBase64Chars = 260000;
+
   final AudioRecorder _recorder = AudioRecorder();
   final AudioPlayer _player = AudioPlayer();
 
   bool _recording = false;
+  bool _starting = false;
+  bool _disposed = false;
+  int _recordGen = 0;
+  int _playCounter = 0;
   int _recordStartMs = 0;
   String? _currentRecordPath;
   String? _lastPlayPath;
 
   bool get isRecording => _recording;
+  String? get activeRecordPath => _currentRecordPath;
+  String? get activePlayPath => _lastPlayPath;
 
   Future<bool> startRecording() async {
-    if (_recording) return false;
+    if (_disposed || _recording || _starting) return false;
+    _starting = true;
+    final gen = ++_recordGen;
+    String? path;
     try {
       final hasPerm = await _recorder.hasPermission();
-      if (!hasPerm) return false;
+      if (!hasPerm || _disposed || gen != _recordGen) {
+        return false;
+      }
 
       final ts = DateTime.now().millisecondsSinceEpoch;
-      final path = '${Directory.systemTemp.path}/shadowtag_ptt_$ts.m4a';
+      path = '${Directory.systemTemp.path}/shadowtag_ptt_${ts}_${++_playCounter}.m4a';
       _currentRecordPath = path;
       _recordStartMs = ts;
-      _recording = true;
 
       await _recorder.start(
         const RecordConfig(
@@ -36,84 +48,114 @@ class WalkieTalkieService {
         ),
         path: path,
       );
+      if (_disposed || gen != _recordGen) {
+        try {
+          await _recorder.stop();
+        } catch (_) {}
+        await _deleteQuietly(path);
+        _currentRecordPath = null;
+        return false;
+      }
+      _recording = true;
       return true;
     } catch (_) {
-      _recording = false;
+      await _deleteQuietly(path);
       _currentRecordPath = null;
+      _recording = false;
       return false;
+    } finally {
+      _starting = false;
     }
   }
 
   Future<({String base64, int durationMs})?> stopAndEncode() async {
+    _recordGen++;
     if (!_recording) return null;
     _recording = false;
     final durationMs = DateTime.now().millisecondsSinceEpoch - _recordStartMs;
+    String? outPath = _currentRecordPath;
+    _currentRecordPath = null;
     try {
-      final outPath = await _recorder.stop() ?? _currentRecordPath;
-      _currentRecordPath = null;
+      outPath = await _recorder.stop() ?? outPath;
       if (outPath == null || durationMs < 250) {
-        if (outPath != null) {
-          final f = File(outPath);
-          if (await f.exists()) await f.delete();
-        }
         return null;
       }
       final file = File(outPath);
       if (!await file.exists()) return null;
       final bytes = await file.readAsBytes();
-      await file.delete();
       if (bytes.isEmpty) return null;
-      return (base64: base64Encode(bytes), durationMs: durationMs);
+      final encoded = base64Encode(bytes);
+      if (encoded.length > _maxBase64Chars) {
+        return null;
+      }
+      return (base64: encoded, durationMs: durationMs);
     } catch (_) {
       return null;
+    } finally {
+      await _deleteQuietly(outPath);
     }
   }
 
   Future<void> cancelRecording() async {
-    if (!_recording) return;
+    _recordGen++;
+    if (!_recording && !_starting) return;
     _recording = false;
+    final outPath = _currentRecordPath;
+    _currentRecordPath = null;
     try {
-      final outPath = await _recorder.stop() ?? _currentRecordPath;
-      _currentRecordPath = null;
-      if (outPath != null) {
-        final f = File(outPath);
-        if (await f.exists()) await f.delete();
-      }
+      final stopped = await _recorder.stop();
+      await _deleteQuietly(stopped ?? outPath);
     } catch (_) {
-      // Ignore cleanup errors.
+      await _deleteQuietly(outPath);
     }
   }
 
   Future<void> playBase64(String audioBase64) async {
+    if (_disposed) return;
+    final prev = _lastPlayPath;
+    String? nextPath;
     try {
       final bytes = base64Decode(audioBase64);
-      if (bytes.isEmpty) return;
-
-      if (_lastPlayPath != null) {
-        final prev = File(_lastPlayPath!);
-        if (await prev.exists()) await prev.delete();
-      }
+      if (bytes.isEmpty || _disposed) return;
 
       final ts = DateTime.now().millisecondsSinceEpoch;
-      final path = '${Directory.systemTemp.path}/shadowtag_rx_$ts.m4a';
-      _lastPlayPath = path;
-      await File(path).writeAsBytes(bytes, flush: true);
+      nextPath = '${Directory.systemTemp.path}/shadowtag_rx_${ts}_${++_playCounter}.m4a';
+      await File(nextPath).writeAsBytes(bytes, flush: true);
+      if (_disposed) {
+        await _deleteQuietly(nextPath);
+        return;
+      }
+
+      // Stop current player before deleting previous temp file.
       await _player.stop();
-      await _player.play(DeviceFileSource(path));
+      await _deleteQuietly(prev);
+      _lastPlayPath = nextPath;
+      await _player.play(DeviceFileSource(nextPath));
     } catch (_) {
-      // Ignore playback errors on unsupported devices.
+      if (nextPath != null && nextPath != _lastPlayPath) {
+        await _deleteQuietly(nextPath);
+      }
     }
   }
 
+  Future<void> _deleteQuietly(String? path) async {
+    if (path == null) return;
+    try {
+      final f = File(path);
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+  }
+
   Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
     await cancelRecording();
     try {
-      if (_lastPlayPath != null) {
-        final f = File(_lastPlayPath!);
-        if (await f.exists()) await f.delete();
-      }
+      await _player.stop();
     } catch (_) {}
-    await _recorder.dispose();
     await _player.dispose();
+    await _deleteQuietly(_lastPlayPath);
+    _lastPlayPath = null;
+    await _recorder.dispose();
   }
 }

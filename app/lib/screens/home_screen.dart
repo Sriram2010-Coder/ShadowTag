@@ -39,6 +39,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _fitnessEnabled = false;
   bool _isOffline = false;
   bool _checkingNetwork = false;
+  bool _probing = false;
+  bool _openingRoom = false;
   int? _homePingMs;
   Timer? _networkTimer;
   int _tab = 0;
@@ -60,6 +62,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _checkConnectivity();
+      _networkTimer ??= Timer.periodic(
+        const Duration(seconds: 6),
+        (_) => _checkConnectivity(),
+      );
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _networkTimer?.cancel();
+      _networkTimer = null;
     }
   }
 
@@ -92,17 +102,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<bool> _checkConnectivity({bool showSpinner = false}) async {
-    if (showSpinner && mounted) {
-      setState(() => _checkingNetwork = true);
+    if (_probing) return !_isOffline;
+    _probing = true;
+    try {
+      if (showSpinner && mounted) {
+        setState(() => _checkingNetwork = true);
+      }
+      final result = await _probeServer();
+      if (!mounted) return result.online;
+      setState(() {
+        _isOffline = !result.online;
+        _homePingMs = result.pingMs;
+        _checkingNetwork = false;
+      });
+      return result.online;
+    } finally {
+      _probing = false;
     }
-    final result = await _probeServer();
-    if (!mounted) return result.online;
-    setState(() {
-      _isOffline = !result.online;
-      _homePingMs = result.pingMs;
-      _checkingNetwork = false;
-    });
-    return result.online;
   }
 
   Future<void> _showOfflineWarningDialog() async {
@@ -214,54 +230,72 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     GameMode mode = GameMode.classic,
     bool lockRandomMode = false,
   }) async {
-    HapticFeedback.lightImpact();
-    final online = await _checkConnectivity();
-    if (!online) {
-      if (mounted) await _showOfflineWarningDialog();
-      return;
+    if (_openingRoom) return;
+    _openingRoom = true;
+    try {
+      HapticFeedback.lightImpact();
+      final online = await _checkConnectivity();
+      if (!mounted) return;
+      if (!online) {
+        await _showOfflineWarningDialog();
+        return;
+      }
+      await _saveNickname();
+      if (!mounted) return;
+      final pairNumber = _generatePairNumber();
+      final controller = WorkerGameController(
+        workerBaseUrl: defaultWorkerWsUrl,
+        roomCode: pairNumber,
+        playerId: _effectivePlayerId,
+        nickname: _effectiveNickname,
+        initialRole: PlayerRole.hunter,
+      );
+      controller.updateConfig(
+        MatchConfig(mode: mode, isRandomMode: lockRandomMode),
+      );
+      _openLobby(controller, lockRandomMode: lockRandomMode);
+    } finally {
+      _openingRoom = false;
     }
-    await _saveNickname();
-    final pairNumber = _generatePairNumber();
-    final controller = WorkerGameController(
-      workerBaseUrl: defaultWorkerWsUrl,
-      roomCode: pairNumber,
-      playerId: _effectivePlayerId,
-      nickname: _effectiveNickname,
-      initialRole: PlayerRole.hunter,
-    );
-    controller.updateConfig(
-      MatchConfig(mode: mode, isRandomMode: lockRandomMode),
-    );
-    _openLobby(controller, lockRandomMode: lockRandomMode);
   }
 
   Future<void> _showJoinSheet() async {
-    HapticFeedback.selectionClick();
-    final online = await _checkConnectivity();
-    if (!online) {
-      if (mounted) await _showOfflineWarningDialog();
-      return;
+    if (_openingRoom) return;
+    _openingRoom = true;
+    try {
+      HapticFeedback.selectionClick();
+      final online = await _checkConnectivity();
+      if (!mounted) return;
+      if (!online) {
+        await _showOfflineWarningDialog();
+        return;
+      }
+      final code = await showModalBottomSheet<String>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: ShadowTheme.surface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        builder: (_) => const _JoinCodeSheet(),
+      );
+      if (!mounted || code == null || !RegExp(r'^\d{6}$').hasMatch(code)) {
+        return;
+      }
+      await _saveNickname();
+      if (!mounted) return;
+      final controller = WorkerGameController(
+        workerBaseUrl: defaultWorkerWsUrl,
+        roomCode: code,
+        playerId: _effectivePlayerId,
+        nickname: _effectiveNickname,
+        initialRole: PlayerRole.runner,
+      );
+      _openLobby(controller);
+    } finally {
+      _openingRoom = false;
     }
-    if (!mounted) return;
-    final code = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: ShadowTheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (_) => const _JoinCodeSheet(),
-    );
-    if (code == null || !RegExp(r'^\d{6}$').hasMatch(code)) return;
-    await _saveNickname();
-    final controller = WorkerGameController(
-      workerBaseUrl: defaultWorkerWsUrl,
-      roomCode: code,
-      playerId: _effectivePlayerId,
-      nickname: _effectiveNickname,
-      initialRole: PlayerRole.runner,
-    );
-    _openLobby(controller);
   }
 
   Future<void> _hostRandomMode() async {
@@ -277,10 +311,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       context: context,
       builder: (_) => _CallsignDialog(initialName: _effectiveNickname),
     );
-    if (result != null && result.isNotEmpty) {
-      setState(() => _nicknameController.text = result);
-      await _saveNickname();
-    }
+    if (!mounted || result == null || result.isEmpty) return;
+    setState(() => _nicknameController.text = result);
+    await _saveNickname();
   }
 
   Future<void> _openLobby(

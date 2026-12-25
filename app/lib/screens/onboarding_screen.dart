@@ -51,12 +51,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   Future<void> _pickCalendarBirthDate() async {
     final now = DateTime.now();
-    final initial = _birthDate ?? DateTime(now.year - 18, now.month, now.day);
+    final safeLast = DateTime(now.year - 5, now.month, now.day);
+    final rawInitial = _birthDate ?? DateTime(now.year - 18, now.month, now.day);
+    final initial = rawInitial.isAfter(safeLast) ? safeLast : rawInitial;
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
       firstDate: DateTime(1935, 1, 1),
-      lastDate: DateTime(now.year - 5, now.month, now.day),
+      lastDate: safeLast,
       helpText: 'SELECT YOUR BIRTHDAY',
       initialEntryMode: DatePickerEntryMode.calendarOnly,
       builder: (ctx, child) {

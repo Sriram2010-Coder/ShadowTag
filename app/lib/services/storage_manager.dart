@@ -13,13 +13,13 @@ enum UpdateStoragePolicy {
 
   static UpdateStoragePolicy fromWire(String? value) {
     switch (value) {
-      case 'migrate':
-        return UpdateStoragePolicy.migrate;
+      case 'reset_stats':
+        return UpdateStoragePolicy.resetStats;
       case 'wipe_all':
         return UpdateStoragePolicy.wipeAll;
-      case 'reset_stats':
+      case 'migrate':
       default:
-        return UpdateStoragePolicy.resetStats;
+        return UpdateStoragePolicy.migrate;
     }
   }
 }
@@ -53,8 +53,8 @@ class StorageManager {
       return null;
     }
 
-    // No version change: nothing to do.
-    if (savedVersion == currentVersion) {
+    // No upgrade needed (including downgrades): keep existing data safe.
+    if (currentVersion <= savedVersion) {
       return null;
     }
 

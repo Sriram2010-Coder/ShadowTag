@@ -85,11 +85,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
+      await UpdateService.cleanupDownloadedUpdate();
       final tempDir = Directory.systemTemp;
       if (await tempDir.exists()) {
         await for (final entity in tempDir.list()) {
           final name = entity.path.split('/').last;
-          if (name.startsWith('shadowtag_') && entity is File) {
+          if (name.startsWith('shadowtag_') &&
+              !name.startsWith('shadowtag_ptt_') &&
+              !name.startsWith('shadowtag_rx_') &&
+              entity is File) {
             await entity.delete();
             removed++;
           }
@@ -553,6 +557,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: () async {
+                          final confirm = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              backgroundColor: ShadowTheme.surface,
+                              title: const Text('Reset stats?'),
+                              content: const Text(
+                                'This clears all local matches, wins, distance, and calories.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.of(ctx).pop(false),
+                                  child: const Text('Cancel'),
+                                ),
+                                ElevatedButton(
+                                  onPressed: () => Navigator.of(ctx).pop(true),
+                                  child: const Text('Reset'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirm != true) return;
                           await StatsService.resetStats();
                           await _load();
                           if (!context.mounted) return;

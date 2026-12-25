@@ -122,7 +122,8 @@ class _RunnerTagQrScreenState extends State<RunnerTagQrScreen> {
 
 /// Hunter camera scanner + manual 6-digit Tag Code input.
 class HunterQrScannerScreen extends StatefulWidget {
-  const HunterQrScannerScreen({super.key});
+  final String? roomCode;
+  const HunterQrScannerScreen({super.key, this.roomCode});
 
   @override
   State<HunterQrScannerScreen> createState() => _HunterQrScannerScreenState();
@@ -135,11 +136,14 @@ class _HunterQrScannerScreenState extends State<HunterQrScannerScreen> {
   );
   bool _handled = false;
 
-  void _finishWithCode(String code) {
+  Future<void> _finishWithCode(String code) async {
     if (_handled || !mounted) return;
     _handled = true;
     HapticFeedback.heavyImpact();
-    _scannerCtrl.stop();
+    try {
+      await _scannerCtrl.stop();
+    } catch (_) {}
+    if (!mounted) return;
     Navigator.of(context).pop(code.trim());
   }
 
@@ -150,17 +154,19 @@ class _HunterQrScannerScreenState extends State<HunterQrScannerScreen> {
       if (raw.isEmpty) continue;
       if (raw.toUpperCase().startsWith('SHADOWTAG:')) {
         final parts = raw.split(':');
-        final candidate = parts.last.trim();
-        if (RegExp(r'^\d{6}$').hasMatch(candidate)) {
-          _finishWithCode(candidate);
-          return;
+        if (parts.length >= 4) {
+          final qrRoom = parts[1].trim().toUpperCase();
+          final candidate = parts.last.trim();
+          final roomOk = widget.roomCode == null ||
+              qrRoom == widget.roomCode!.trim().toUpperCase();
+          if (roomOk && RegExp(r'^\d{6}$').hasMatch(candidate)) {
+            _finishWithCode(candidate);
+            return;
+          }
         }
-      } else {
-        final match = RegExp(r'\b(\d{6})\b').firstMatch(raw);
-        if (match != null) {
-          _finishWithCode(match.group(1)!);
-          return;
-        }
+      } else if (RegExp(r'^\d{6}$').hasMatch(raw)) {
+        _finishWithCode(raw);
+        return;
       }
     }
   }
