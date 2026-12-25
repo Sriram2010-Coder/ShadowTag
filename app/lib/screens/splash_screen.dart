@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../theme/shadow_theme.dart';
@@ -17,8 +19,10 @@ class _SplashScreenState extends State<SplashScreen>
   late final AnimationController _controller;
   late final TextStyle _letterStyle;
   late final TextStyle _taglineStyle;
-  late final List<Animation<double>> _letterFades;
-  late final List<Animation<Offset>> _letterSlides;
+  late final Animation<double> _ringProgress;
+  late final Animation<double> _reticleSpin;
+  late final Animation<double> _wordTrack;
+  late final Animation<double> _wordFade;
   late final Animation<double> _lineScale;
   late final Animation<double> _tagFade;
   late final Animation<double> _iconScale;
@@ -36,7 +40,7 @@ class _SplashScreenState extends State<SplashScreen>
     _taglineStyle = ShadowTheme.badgeFont(
       size: 11,
       letterSpacing: 3.6,
-      color: Colors.white.withValues(alpha: 0.85),
+      color: Colors.white.withValues(alpha: 0.88),
     );
 
     _controller = AnimationController(
@@ -48,10 +52,10 @@ class _SplashScreenState extends State<SplashScreen>
         }
       });
 
-    _iconScale = Tween<double>(begin: 0.4, end: 1.0).animate(
+    _iconScale = Tween<double>(begin: 0.35, end: 1.0).animate(
       CurvedAnimation(
         parent: _controller,
-        curve: const Interval(0.0, 0.32, curve: Curves.easeOutBack),
+        curve: const Interval(0.0, 0.34, curve: Curves.easeOutBack),
       ),
     );
     _iconFade = CurvedAnimation(
@@ -59,37 +63,35 @@ class _SplashScreenState extends State<SplashScreen>
       curve: const Interval(0.0, 0.22, curve: Curves.easeOut),
     );
 
-    // Staggered letter-by-letter cascade (GPU-only fade + slide)
-    _letterFades = List.generate(_word.length, (i) {
-      final start = 0.16 + i * 0.042;
-      final end = (start + 0.24).clamp(0.0, 1.0);
-      return CurvedAnimation(
+    _ringProgress = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.08, 0.72, curve: Curves.easeOutCubic),
+    );
+    _reticleSpin = Tween<double>(begin: -0.65, end: 0.0).animate(
+      CurvedAnimation(
         parent: _controller,
-        curve: Interval(start, end, curve: Curves.easeOut),
-      );
-    });
+        curve: const Interval(0.05, 0.48, curve: Curves.easeOutExpo),
+      ),
+    );
 
-    _letterSlides = List.generate(_word.length, (i) {
-      final start = 0.16 + i * 0.042;
-      final end = (start + 0.28).clamp(0.0, 1.0);
-      return Tween<Offset>(
-        begin: const Offset(0, 0.45),
-        end: Offset.zero,
-      ).animate(
-        CurvedAnimation(
-          parent: _controller,
-          curve: Interval(start, end, curve: Curves.easeOutCubic),
-        ),
-      );
-    });
+    _wordFade = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.24, 0.54, curve: Curves.easeOut),
+    );
+    _wordTrack = Tween<double>(begin: -2.0, end: 1.8).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.24, 0.64, curve: Curves.easeOutCubic),
+      ),
+    );
 
     _lineScale = CurvedAnimation(
       parent: _controller,
-      curve: const Interval(0.56, 0.82, curve: Curves.easeInOutCubic),
+      curve: const Interval(0.52, 0.80, curve: Curves.easeInOutCubic),
     );
     _tagFade = CurvedAnimation(
       parent: _controller,
-      curve: const Interval(0.64, 0.88, curve: Curves.easeOut),
+      curve: const Interval(0.62, 0.88, curve: Curves.easeOut),
     );
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -102,15 +104,19 @@ class _SplashScreenState extends State<SplashScreen>
     _navigated = true;
     Navigator.of(context).pushReplacement(
       PageRouteBuilder<void>(
-        transitionDuration: const Duration(milliseconds: 340),
+        transitionDuration: const Duration(milliseconds: 360),
         pageBuilder: (_, __, ___) => const HomeScreen(),
         transitionsBuilder: (_, animation, __, child) {
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+          );
           return FadeTransition(
-            opacity: CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOut,
+            opacity: curved,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 1.04, end: 1.0).animate(curved),
+              child: child,
             ),
-            child: child,
           );
         },
       ),
@@ -129,70 +135,188 @@ class _SplashScreenState extends State<SplashScreen>
       onTap: _enterHome,
       child: Scaffold(
         backgroundColor: ShadowTheme.signalRed,
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Clean minimal emblem
-              FadeTransition(
-                opacity: _iconFade,
-                child: ScaleTransition(
-                  scale: _iconScale,
-                  child: Container(
-                    width: 68,
-                    height: 68,
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white,
-                    ),
-                    child: const Icon(
-                      Icons.radar_rounded,
-                      size: 38,
-                      color: ShadowTheme.signalRed,
-                    ),
-                  ),
+        body: Stack(
+          alignment: Alignment.center,
+          children: [
+            // Expanding tactical shockwave rings
+            RepaintBoundary(
+              child: AnimatedBuilder(
+                animation: _ringProgress,
+                builder: (_, __) => CustomPaint(
+                  size: const Size(260, 260),
+                  painter: _SplashShockwavePainter(_ringProgress.value),
                 ),
               ),
-              const SizedBox(height: 22),
-
-              // Smooth staggered letter cascade
-              Row(
+            ),
+            Center(
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
-                children: List.generate(_word.length, (i) {
-                  return FadeTransition(
-                    opacity: _letterFades[i],
-                    child: SlideTransition(
-                      position: _letterSlides[i],
-                      child: Text(_word[i], style: _letterStyle),
+                children: [
+                  // Rotating target-lock reticle + emblem
+                  SizedBox(
+                    width: 112,
+                    height: 112,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        RepaintBoundary(
+                          child: AnimatedBuilder(
+                            animation: _reticleSpin,
+                            builder: (_, __) => Transform.rotate(
+                              angle: _reticleSpin.value * math.pi,
+                              child: CustomPaint(
+                                size: const Size(106, 106),
+                                painter: _ReticleBracketPainter(
+                                  opacity: _iconFade.value,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        FadeTransition(
+                          opacity: _iconFade,
+                          child: ScaleTransition(
+                            scale: _iconScale,
+                            child: Container(
+                              width: 68,
+                              height: 68,
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Colors.white,
+                              ),
+                              child: const Icon(
+                                Icons.radar_rounded,
+                                size: 38,
+                                color: ShadowTheme.signalRed,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  );
-                }),
-              ),
-              const SizedBox(height: 10),
-
-              // Razor-thin center-out underline reveal
-              AnimatedBuilder(
-                animation: _lineScale,
-                builder: (_, __) => Container(
-                  width: 140 * _lineScale.value,
-                  height: 2.5,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(2),
                   ),
-                ),
-              ),
-              const SizedBox(height: 12),
+                  const SizedBox(height: 18),
 
-              // Minimal tagline
-              FadeTransition(
-                opacity: _tagFade,
-                child: Text('GPS HIDE & SEEK', style: _taglineStyle),
+                  // Smooth tracking expansion wordmark
+                  AnimatedBuilder(
+                    animation: _wordFade,
+                    builder: (_, __) => Opacity(
+                      opacity: _wordFade.value,
+                      child: Text(
+                        _word,
+                        style: _letterStyle.copyWith(
+                          letterSpacing: _wordTrack.value,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // Razor-thin center-out underline reveal
+                  AnimatedBuilder(
+                    animation: _lineScale,
+                    builder: (_, __) => Container(
+                      width: 150 * _lineScale.value,
+                      height: 2.5,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Minimal tagline
+                  FadeTransition(
+                    opacity: _tagFade,
+                    child: Text('GPS HIDE & SEEK', style: _taglineStyle),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
   }
+}
+
+class _SplashShockwavePainter extends CustomPainter {
+  final double progress;
+  const _SplashShockwavePainter(this.progress);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (progress <= 0 || progress >= 1) return;
+    final center = Offset(size.width / 2, size.height / 2);
+    for (var i = 0; i < 2; i++) {
+      final p = ((progress - i * 0.22) / 0.78).clamp(0.0, 1.0);
+      if (p <= 0) continue;
+      canvas.drawCircle(
+        center,
+        36 + p * 96,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0 * (1 - p)
+          ..color = Colors.white.withValues(alpha: (1 - p) * 0.36),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SplashShockwavePainter oldDelegate) =>
+      oldDelegate.progress != progress;
+}
+
+class _ReticleBracketPainter extends CustomPainter {
+  final double opacity;
+  const _ReticleBracketPainter({required this.opacity});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.white.withValues(alpha: opacity * 0.65)
+      ..strokeWidth = 2.2
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    const arm = 16.0;
+    final w = size.width;
+    final h = size.height;
+    // Top-left
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, arm)
+        ..lineTo(0, 0)
+        ..lineTo(arm, 0),
+      paint,
+    );
+    // Top-right
+    canvas.drawPath(
+      Path()
+        ..moveTo(w - arm, 0)
+        ..lineTo(w, 0)
+        ..lineTo(w, arm),
+      paint,
+    );
+    // Bottom-left
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, h - arm)
+        ..lineTo(0, h)
+        ..lineTo(arm, h),
+      paint,
+    );
+    // Bottom-right
+    canvas.drawPath(
+      Path()
+        ..moveTo(w - arm, h)
+        ..lineTo(w, h)
+        ..lineTo(w, h - arm),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _ReticleBracketPainter oldDelegate) =>
+      oldDelegate.opacity != opacity;
 }
