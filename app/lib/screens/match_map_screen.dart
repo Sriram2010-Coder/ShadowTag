@@ -1679,14 +1679,7 @@ class _SquadAndRadioSheet extends StatefulWidget {
 
 class _SquadAndRadioSheetState extends State<_SquadAndRadioSheet> {
   final TextEditingController _textCtrl = TextEditingController();
-  late int _tabIndex;
   bool _holdingPtt = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _tabIndex = widget.initialTab;
-  }
 
   @override
   void dispose() {
@@ -1735,17 +1728,6 @@ class _SquadAndRadioSheetState extends State<_SquadAndRadioSheet> {
         final teamColor =
             isHunter ? ShadowTheme.signalRed : ShadowTheme.runnerAccent;
 
-        final isImposter = state.config.mode == GameMode.imposter;
-        final hunters = state.players
-            .where((p) => !isImposter && p.role == PlayerRole.hunter)
-            .toList();
-        final runners = state.players
-            .where((p) => !isImposter && p.role == PlayerRole.runner)
-            .toList();
-        final spectators = state.players
-            .where((p) => !isImposter && p.role == PlayerRole.spectator)
-            .toList();
-
         return Padding(
           padding: EdgeInsets.fromLTRB(
             18,
@@ -1754,44 +1736,16 @@ class _SquadAndRadioSheetState extends State<_SquadAndRadioSheet> {
             16 + MediaQuery.of(context).viewInsets.bottom,
           ),
           child: SizedBox(
-            height: MediaQuery.of(context).size.height * 0.62,
+            height: MediaQuery.of(context).size.height * 0.58,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Segmented Radio | Squads toggle
-                Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    color: ShadowTheme.surfaceElevated,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _SheetTabButton(
-                          label: 'Walkie-Talkie',
-                          icon: Icons.sensors_rounded,
-                          selected: _tabIndex == 0,
-                          onTap: () => setState(() => _tabIndex = 0),
-                        ),
-                      ),
-                      Expanded(
-                        child: _SheetTabButton(
-                          label: widget.fitnessEnabled
-                              ? 'Squads & Health'
-                              : 'Squads',
-                          icon: Icons.group_rounded,
-                          selected: _tabIndex == 1,
-                          onTap: () => setState(() => _tabIndex = 1),
-                        ),
-                      ),
-                    ],
-                  ),
+                Text(
+                  'Walkie-Talkie',
+                  style: ShadowTheme.heroFont(size: 22),
                 ),
-                const SizedBox(height: 12),
-
-                if (_tabIndex == 0) ...[
-                  Container(
+                const SizedBox(height: 10),
+                Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
                       vertical: 8,
@@ -1962,220 +1916,11 @@ class _SquadAndRadioSheetState extends State<_SquadAndRadioSheet> {
                       ],
                     ),
                   ],
-                ] else ...[
-                  Expanded(
-                    child: ListView(
-                      children: [
-                        if (isImposter)
-                          _SquadGroupSection(
-                            title: 'PLAYERS',
-                            color: Colors.white,
-                            players: state.players,
-                            selfId: self.id,
-                            hideRoles: true,
-                            fitnessEnabled: widget.fitnessEnabled,
-                          )
-                        else ...[
-                          _SquadGroupSection(
-                            title: 'HUNTER SQUAD (${hunters.length})',
-                            color: ShadowTheme.signalRed,
-                            players: hunters,
-                            selfId: self.id,
-                            fitnessEnabled: widget.fitnessEnabled,
-                          ),
-                          const SizedBox(height: 12),
-                          _SquadGroupSection(
-                            title: 'RUNNER SQUAD (${runners.length})',
-                            color: ShadowTheme.runnerAccent,
-                            players: runners,
-                            selfId: self.id,
-                            fitnessEnabled: widget.fitnessEnabled,
-                          ),
-                          if (spectators.isNotEmpty) ...[
-                            const SizedBox(height: 12),
-                            _SquadGroupSection(
-                              title: 'CAUGHT (${spectators.length})',
-                              color: ShadowTheme.textSecondary,
-                              players: spectators,
-                              selfId: self.id,
-                              fitnessEnabled: widget.fitnessEnabled,
-                            ),
-                          ],
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
         );
       },
-    );
-  }
-}
-
-class _SheetTabButton extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _SheetTabButton({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          color: selected ? ShadowTheme.signalRed : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 16,
-              color: selected ? Colors.white : ShadowTheme.textSecondary,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
-                fontWeight: FontWeight.w800,
-                fontSize: 13,
-                color: selected ? Colors.white : ShadowTheme.textSecondary,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SquadGroupSection extends StatelessWidget {
-  final String title;
-  final Color color;
-  final List<PlayerView> players;
-  final String selfId;
-  final bool hideRoles;
-  final bool fitnessEnabled;
-
-  const _SquadGroupSection({
-    required this.title,
-    required this.color,
-    required this.players,
-    required this.selfId,
-    this.hideRoles = false,
-    required this.fitnessEnabled,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: ShadowTheme.badgeFont(
-            size: 11,
-            letterSpacing: 1.3,
-            color: color,
-          ),
-        ),
-        const SizedBox(height: 8),
-        if (players.isEmpty)
-          Text(
-            'None',
-            style: ShadowTheme.bodyFont(size: 12.5),
-          )
-        else
-          for (final p in players)
-            Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: ShadowTheme.surfaceElevated,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: p.id == selfId
-                      ? color.withValues(alpha: 0.6)
-                      : ShadowTheme.border,
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        p.id == selfId ? '${p.nickname} (You)' : p.nickname,
-                        style: const TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                      Text(
-                        hideRoles && p.id != selfId
-                            ? 'HIDDEN'
-                            : p.role.name.toUpperCase(),
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w900,
-                          color: color,
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (fitnessEnabled) ...[
-                    const SizedBox(height: 6),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          '${(p.healthDetails.distanceMeters / 1000).toStringAsFixed(2)} km',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: ShadowTheme.fitnessLime,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          '${p.healthDetails.paceKmh.toStringAsFixed(1)} km/h',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: ShadowTheme.textSecondary,
-                          ),
-                        ),
-                        Text(
-                          '${p.healthDetails.calories.round()} kcal',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: ShadowTheme.warningAmber,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          '${p.healthDetails.staminaPercent}%',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-            ),
-      ],
     );
   }
 }
