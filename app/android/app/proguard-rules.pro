@@ -1,0 +1,5 @@
+-keep class com.shadowtag.shadowtag.** { *; }
+-keep class androidx.health.connect.** { *; }
+-dontwarn androidx.health.connect.**
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**

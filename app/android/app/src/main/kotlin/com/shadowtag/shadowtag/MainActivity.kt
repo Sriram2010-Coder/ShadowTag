@@ -57,7 +57,17 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        cleanupCachedUpdateApk()
         applySavedRefreshRate()
+    }
+
+    private fun cleanupCachedUpdateApk() {
+        try {
+            val cached = File(cacheDir, "shadowtag_update.apk")
+            if (cached.exists()) {
+                cached.delete()
+            }
+        } catch (_: Exception) {}
     }
 
     override fun onResume() {
@@ -260,6 +270,10 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "getCacheDir" -> {
                         result.success(cacheDir.absolutePath)
+                    }
+                    "cleanupUpdateApk" -> {
+                        cleanupCachedUpdateApk()
+                        result.success(true)
                     }
                     "installApk" -> {
                         val path = call.argument<String>("path") ?: ""

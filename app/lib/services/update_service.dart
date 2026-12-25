@@ -180,4 +180,17 @@ class UpdateService {
       await _fitnessChannel.invokeMethod<bool>('openUrl', {'url': url});
     } catch (_) {}
   }
+
+  /// Deletes any leftover downloaded update APK after an update or restart.
+  static Future<void> cleanupDownloadedUpdate() async {
+    try {
+      await _channel.invokeMethod<bool>('cleanupUpdateApk');
+    } catch (_) {}
+    try {
+      final tempApk = File('${Directory.systemTemp.path}/shadowtag_update.apk');
+      if (await tempApk.exists()) {
+        await tempApk.delete();
+      }
+    } catch (_) {}
+  }
 }
