@@ -84,12 +84,16 @@ class _AnimatedModeCardState extends State<AnimatedModeCard>
             child: Stack(
               children: [
                 Positioned.fill(
-                  child: AnimatedBuilder(
-                    animation: _controller,
-                    builder: (_, __) => CustomPaint(
-                      painter: _CinematicModePainter(
-                        mode: widget.mode,
-                        t: _controller.value,
+                  child: RepaintBoundary(
+                    child: AnimatedBuilder(
+                      animation: _controller,
+                      builder: (_, __) => CustomPaint(
+                        isComplex: true,
+                        willChange: true,
+                        painter: _CinematicModePainter(
+                          mode: widget.mode,
+                          t: _controller.value,
+                        ),
                       ),
                     ),
                   ),

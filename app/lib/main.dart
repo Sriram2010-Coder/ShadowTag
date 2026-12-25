@@ -1,4 +1,3 @@
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'screens/splash_screen.dart';
@@ -7,9 +6,19 @@ import 'theme/shadow_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  GestureBinding.instance.resamplingEnabled = true;
   await StorageManager.checkAndHandleUpdate();
   runApp(const ShadowTagApp());
+}
+
+class _FluidScrollBehavior extends MaterialScrollBehavior {
+  const _FluidScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) {
+    return const BouncingScrollPhysics(
+      parent: AlwaysScrollableScrollPhysics(),
+    );
+  }
 }
 
 class ShadowTagApp extends StatelessWidget {
@@ -20,6 +29,7 @@ class ShadowTagApp extends StatelessWidget {
     return MaterialApp(
       title: 'ShadowTag',
       debugShowCheckedModeBanner: false,
+      scrollBehavior: const _FluidScrollBehavior(),
       theme: ShadowTheme.dark(),
       home: const SplashScreen(),
     );

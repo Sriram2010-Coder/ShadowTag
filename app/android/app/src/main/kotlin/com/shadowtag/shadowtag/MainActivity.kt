@@ -57,6 +57,22 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applySavedRefreshRate()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        window.decorView.post { applySavedRefreshRate() }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            window.decorView.post { applySavedRefreshRate() }
+        }
+    }
+
+    private fun applySavedRefreshRate() {
         val savedHz = getSharedPreferences("shadowtag_display_prefs", Context.MODE_PRIVATE)
             .getInt("target_hz", 120)
         applyRefreshRate(savedHz)
@@ -147,7 +163,11 @@ class MainActivity : FlutterActivity() {
                                     } else {
                                         android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
                                     },
-                                    android.view.Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                                    if (appliedRate > 0f) {
+                                        android.view.Surface.CHANGE_FRAME_RATE_ALWAYS
+                                    } else {
+                                        android.view.Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                                    }
                                 )
                             }
                         } catch (_: Exception) {}
