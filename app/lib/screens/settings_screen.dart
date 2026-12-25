@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../config.dart';
 import '../services/fitness_integration_service.dart';
@@ -16,7 +19,10 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  static const _displayChannel = MethodChannel('com.shadowtag.app/display');
+
   bool _hapticsEnabled = true;
+  int _refreshRateHz = 120;
   bool _fitnessUnlocked = false;
   bool _fitnessEnabled = false;
   bool _hcPermGranted = false;
@@ -37,6 +43,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _load() async {
     final haptics = await StatsService.isHapticsEnabled();
+    final hz = await StatsService.getRefreshRateHz();
     final unlocked = await StatsService.isFitnessUnlocked();
     final enabled = await StatsService.isFitnessEnabled();
     final connected = await FitnessIntegrationService.getConnectedIds();
@@ -54,6 +61,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!mounted) return;
     setState(() {
       _hapticsEnabled = haptics;
+      _refreshRateHz = hz;
       _fitnessUnlocked = unlocked;
       _fitnessEnabled = enabled;
       _hcPermGranted = hcGranted;
@@ -67,39 +75,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
-  Future<void> _confirmWipeAll() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: ShadowTheme.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: ShadowTheme.border),
+  Future<void> _setRefreshRate(int hz) async {
+    setState(() => _refreshRateHz = hz);
+    await StatsService.setRefreshRateHz(hz);
+    try {
+      await _displayChannel.invokeMethod<bool>('setRefreshRate', {'hz': hz});
+    } catch (_) {}
+  }
+
+  Future<void> _clearCache() async {
+    var removed = 0;
+    try {
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+      final tempDir = Directory.systemTemp;
+      if (await tempDir.exists()) {
+        await for (final entity in tempDir.list()) {
+          final name = entity.path.split('/').last;
+          if (name.startsWith('shadowtag_') && entity is File) {
+            await entity.delete();
+            removed++;
+          }
+        }
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          removed > 0 ? 'Cache cleared ($removed temp files).' : 'Cache cleared.',
         ),
-        title: const Text('Wipe all local data?'),
-        content: const Text(
-          'Clears cached stats, nickname, and settings on this phone.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Wipe'),
-          ),
-        ],
       ),
     );
-    if (ok == true) {
-      await StorageManager.wipeAllData();
-      await _load();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('All local data wiped.')),
-      );
-    }
   }
 
   Future<void> _handleSecretTap() async {
@@ -190,6 +197,61 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 await StatsService.setHapticsEnabled(v);
                 setState(() => _hapticsEnabled = v);
               },
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          const Padding(
+            padding: EdgeInsets.only(left: 4, bottom: 6),
+            child: Text(
+              'Display & Refresh Rate',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: ShadowTheme.textSecondary,
+              ),
+            ),
+          ),
+          TacticalPanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Frame rate',
+                      style: ShadowTheme.bodyFont(
+                        size: 14,
+                        weight: FontWeight.w700,
+                        color: ShadowTheme.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      '$_refreshRateHz Hz',
+                      style: ShadowTheme.monoFont(
+                        size: 13,
+                        color: ShadowTheme.signalRed,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                SegmentedButton<int>(
+                  segments: const [
+                    ButtonSegment(
+                      value: 60,
+                      label: Text('60 Hz'),
+                    ),
+                    ButtonSegment(
+                      value: 120,
+                      label: Text('120 Hz'),
+                    ),
+                  ],
+                  selected: {_refreshRateHz},
+                  onSelectionChanged: (sel) => _setRefreshRate(sel.first),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 16),
@@ -458,12 +520,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       value: UpdateStoragePolicy.resetStats,
                       label: Text('Reset'),
                     ),
-                    ButtonSegment(
-                      value: UpdateStoragePolicy.wipeAll,
-                      label: Text('Wipe'),
-                    ),
                   ],
-                  selected: {_policy},
+                  selected: {
+                    _policy == UpdateStoragePolicy.wipeAll
+                        ? UpdateStoragePolicy.resetStats
+                        : _policy
+                  },
                   onSelectionChanged: (sel) async {
                     await StorageManager.setPolicy(sel.first);
                     setState(() => _policy = sel.first);
@@ -531,14 +593,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: _confirmWipeAll,
+                        onPressed: _clearCache,
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: ShadowTheme.signalRed,
-                          side: const BorderSide(color: ShadowTheme.signalRed),
+                          foregroundColor: ShadowTheme.textPrimary,
+                          side: const BorderSide(color: ShadowTheme.borderBright),
                           padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
-                        icon: const Icon(Icons.delete_outline, size: 18),
-                        label: const Text('Wipe All'),
+                        icon: const Icon(Icons.cleaning_services_rounded, size: 18),
+                        label: const Text('Clear Cache'),
                       ),
                     ),
                   ],

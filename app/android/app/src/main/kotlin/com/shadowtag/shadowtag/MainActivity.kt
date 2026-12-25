@@ -40,6 +40,7 @@ class MainActivity : FlutterActivity() {
     private val channelName = "com.shadowtag.app/lockscreen"
     private val fitnessChannelName = "com.shadowtag.app/fitness"
     private val updaterChannelName = "com.shadowtag.app/updater"
+    private val displayChannelName = "com.shadowtag.app/display"
     private val notifChannelId = "shadowtag_tag_code"
     private val notifId = 4201
     private val reqPostNotif = 4202
@@ -56,30 +57,37 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableHighRefreshRate()
+        val savedHz = getSharedPreferences("shadowtag_display_prefs", Context.MODE_PRIVATE)
+            .getInt("target_hz", 120)
+        applyRefreshRate(savedHz)
     }
 
-    private fun enableHighRefreshRate() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val d = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                display
-            } else {
-                @Suppress("DEPRECATION")
-                windowManager.defaultDisplay
-            }
-            d?.let { disp ->
-                val current = disp.mode
-                val best = disp.supportedModes
-                    .filter {
+    private fun applyRefreshRate(targetHz: Int) {
+        runOnUiThread {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val d = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    display
+                } else {
+                    @Suppress("DEPRECATION")
+                    windowManager.defaultDisplay
+                }
+                d?.let { disp ->
+                    val current = disp.mode
+                    val sameRes = disp.supportedModes.filter {
                         it.physicalWidth == current.physicalWidth &&
                             it.physicalHeight == current.physicalHeight
                     }
-                    .maxByOrNull { it.refreshRate }
-                if (best != null) {
-                    val params = window.attributes
-                    params.preferredDisplayModeId = best.modeId
-                    params.preferredRefreshRate = best.refreshRate
-                    window.attributes = params
+                    val chosen = if (targetHz <= 60) {
+                        sameRes.minByOrNull { kotlin.math.abs(it.refreshRate - 60f) }
+                    } else {
+                        sameRes.maxByOrNull { it.refreshRate }
+                    }
+                    if (chosen != null) {
+                        val params = window.attributes
+                        params.preferredDisplayModeId = chosen.modeId
+                        params.preferredRefreshRate = chosen.refreshRate
+                        window.attributes = params
+                    }
                 }
             }
         }
@@ -189,6 +197,22 @@ class MainActivity : FlutterActivity() {
                         } catch (_: Exception) {
                             result.success(false)
                         }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, displayChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setRefreshRate" -> {
+                        val hz = (call.argument<Number>("hz") ?: 120).toInt()
+                        getSharedPreferences("shadowtag_display_prefs", Context.MODE_PRIVATE)
+                            .edit()
+                            .putInt("target_hz", hz)
+                            .apply()
+                        applyRefreshRate(hz)
+                        result.success(true)
                     }
                     else -> result.notImplemented()
                 }

@@ -28,6 +28,7 @@ class StatsService {
   static const _kFitnessEnabled = 'shadowtag_fitness_enabled';
   static const _kHapticsEnabled = 'shadowtag_haptics_enabled';
   static const _kSatelliteMap = 'shadowtag_satellite_map';
+  static const _kRefreshRateHz = 'shadowtag_refresh_rate_hz';
 
   static Future<AgentStats> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -144,5 +145,15 @@ class StatsService {
   static Future<void> setSatelliteMap(bool enabled) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kSatelliteMap, enabled);
+  }
+
+  static Future<int> getRefreshRateHz() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(_kRefreshRateHz) ?? 120;
+  }
+
+  static Future<void> setRefreshRateHz(int hz) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kRefreshRateHz, hz);
   }
 }
