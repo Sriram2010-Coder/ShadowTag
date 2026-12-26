@@ -74,21 +74,26 @@ class UpdateService {
     downloadState.value = cur.copyWith(sheetVisible: visible);
   }
 
-  static (List<int>, String?) _parseSemver(String raw) {
+  static (List<int>, String?, String) _parseSemver(String raw) {
     final cleaned = raw.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first;
-    final partsSplit = cleaned.split('-');
+    final match = RegExp(r'^([0-9]+(?:\.[0-9]+)*(?:-[0-9A-Za-z.-]+)?)(.*)$')
+        .firstMatch(cleaned);
+    final core = match?.group(1) ?? cleaned;
+    final suffix = (match?.group(2) ?? '').trim();
+    final partsSplit = core.split('-');
     final nums = partsSplit.first
         .split('.')
         .map((p) => int.tryParse(p.trim()) ?? 0)
         .toList();
     final pre = partsSplit.length > 1 ? partsSplit.sublist(1).join('-') : null;
-    return (nums, pre);
+    return (nums, pre, suffix);
   }
 
-  /// Compares semantic version tags (including prerelease tags like `1.5.0-beta.1` < `1.5.0`).
+  /// Compares semantic version tags (including prerelease tags like `1.5.0-beta.1` < `1.5.0`)
+  /// and trailing release emojis (e.g. `v2.0.0⚡` > `v2.0.0🧨` when published as latest).
   static bool isNewerVersion(String latestTag, String currentTag) {
-    final (l, lPre) = _parseSemver(latestTag);
-    final (c, cPre) = _parseSemver(currentTag);
+    final (l, lPre, lSuffix) = _parseSemver(latestTag);
+    final (c, cPre, cSuffix) = _parseSemver(currentTag);
     final maxLen = l.length > c.length ? l.length : c.length;
     for (var i = 0; i < maxLen; i++) {
       final lv = i < l.length ? l[i] : 0;
@@ -98,6 +103,9 @@ class UpdateService {
     }
     // Equal numeric core: stable (null pre) beats prerelease.
     if (lPre == null && cPre != null) return true;
+    if (lPre != null && cPre == null) return false;
+    // Equal numeric core & prerelease: a new trailing emoji marks a newer 2.0.0 drop.
+    if (lSuffix.isNotEmpty && lSuffix != cSuffix) return true;
     return false;
   }
 
