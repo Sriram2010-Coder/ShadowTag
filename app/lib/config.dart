@@ -16,7 +16,7 @@ const String privacyPolicyUrl = 'https://shadowtag-worker.sriramlekha378.workers
 const String accountDeletionUrl = 'https://shadowtag-worker.sriramlekha378.workers.dev/delete-account';
 
 /// Display version label.
-const String appVersionLabel = 'v3.0.0🌟';
+const String appVersionLabel = 'v3.0.0✨';
 
 /// GitHub repository slug used for in-app release update checks.
 const String githubRepoSlug = 'Sriram2010-Coder/ShadowTag';

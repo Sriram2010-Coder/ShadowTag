@@ -55,9 +55,13 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
   }
 
   Future<void> _startUpdate() async {
+    if (UpdateService.downloadState.value.readyToRestart) {
+      await UpdateService.completePlayUpdate();
+      return;
+    }
     final ok = await UpdateService.startBackgroundDownload(widget.release);
     if (!mounted) return;
-    if (ok) {
+    if (ok && !widget.release.isPlayStoreUpdate) {
       Navigator.of(context).pop();
     }
   }
@@ -72,6 +76,7 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
       valueListenable: UpdateService.downloadState,
       builder: (_, dlState, __) {
         final downloading = dlState.isDownloading;
+        final readyToRestart = dlState.readyToRestart;
         final progress = dlState.progress;
         final error = downloading ? null : dlState.error;
 
@@ -256,12 +261,51 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                     const SizedBox(height: 6),
                     Text(
                       progress > 0
-                          ? 'Downloading in background… ${(progress * 100).round()}%'
-                          : 'Connecting…',
+                          ? (widget.release.isPlayStoreUpdate
+                              ? 'Downloading via Google Play… ${(progress * 100).round()}%'
+                              : 'Downloading in background… ${(progress * 100).round()}%')
+                          : (widget.release.isPlayStoreUpdate
+                              ? 'Connecting to Google Play…'
+                              : 'Connecting…'),
                       textAlign: TextAlign.center,
                       style: ShadowTheme.monoFont(
                         size: 12,
                         color: ShadowTheme.textSecondary,
+                      ),
+                    ),
+                  ],
+                  if (readyToRestart && !downloading) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: ShadowTheme.fitnessLime.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: ShadowTheme.fitnessLime.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.check_circle_rounded,
+                            size: 18,
+                            color: ShadowTheme.fitnessLime,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Downloaded! Tap Restart & Install to finish.',
+                              style: ShadowTheme.bodyFont(
+                                size: 12.5,
+                                color: ShadowTheme.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -310,7 +354,11 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                             size: 18,
                           ),
                           label: Text(
-                            downloading ? 'Updating…' : 'Update Now',
+                            readyToRestart
+                                ? 'Restart & Install'
+                                : downloading
+                                    ? 'Updating…'
+                                    : 'Update Now',
                             style: ShadowTheme.buttonFont(size: 15),
                           ),
                         ),

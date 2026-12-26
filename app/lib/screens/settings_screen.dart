@@ -543,49 +543,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (_isPlayStore)
-                  OutlinedButton.icon(
-                    onPressed: () => UpdateService.openReleasePage(
-                      'https://play.google.com/store/apps/details?id=com.shadowtag.shadowtag',
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: ShadowTheme.textPrimary,
-                      side: BorderSide(color: ShadowTheme.borderBright),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    icon: const Icon(Icons.shop_rounded, size: 18),
-                    label: const Text('Updates via Google Play'),
-                  )
-                else
-                  OutlinedButton.icon(
-                    onPressed: () async {
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Checking for updates…')),
+                    );
+                    final release = await UpdateService.checkForUpdate();
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                    if (release != null) {
+                      await showUpdateNotificationSheet(context, release);
+                    } else {
+                      final err = UpdateService.lastCheckError;
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Checking for updates…')),
-                      );
-                      final release = await UpdateService.checkForUpdate();
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                      if (release != null) {
-                        await showUpdateNotificationSheet(context, release);
-                      } else {
-                        final err = UpdateService.lastCheckError;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              err ?? 'You are on the latest version.',
-                            ),
+                        SnackBar(
+                          content: Text(
+                            err ?? 'You are on the latest version.',
                           ),
-                        );
-                      }
-                    },
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: ShadowTheme.textPrimary,
-                      side: BorderSide(color: ShadowTheme.borderBright),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    icon: const Icon(Icons.system_update_rounded, size: 18),
-                    label: const Text('Check for Updates'),
+                        ),
+                      );
+                    }
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: ShadowTheme.textPrimary,
+                    side: BorderSide(color: ShadowTheme.borderBright),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
                   ),
+                  icon: Icon(
+                    _isPlayStore
+                        ? Icons.shop_rounded
+                        : Icons.system_update_rounded,
+                    size: 18,
+                  ),
+                  label: Text(
+                    _isPlayStore
+                        ? 'Check for Play Store Updates'
+                        : 'Check for Updates',
+                  ),
+                ),
                 const SizedBox(height: 10),
                 Row(
                   children: [
