@@ -401,7 +401,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                   ),
                 AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 240),
+                  duration: const Duration(milliseconds: 320),
                   switchInCurve: Curves.easeOutCubic,
                   switchOutCurve: Curves.easeInCubic,
                   transitionBuilder: (child, anim) => FadeTransition(
@@ -430,8 +430,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       borderRadius: BorderRadius.circular(36),
                       child: BackdropFilter(
                         filter: ImageFilter.blur(
-                          sigmaX: ShadowTheme.isGlass ? 20 : 0,
-                          sigmaY: ShadowTheme.isGlass ? 20 : 0,
+                          sigmaX: ShadowTheme.isGlass ? 10 : 0,
+                          sigmaY: ShadowTheme.isGlass ? 10 : 0,
                         ),
                         child: Container(
                           padding: const EdgeInsets.all(6),

@@ -836,7 +836,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   ),
                                   child: Text(
                                     id.isGlass
-                                        ? '120Hz GLASS'
+                                        ? 'LIQUID GLASS'
                                         : (p.isLight ? 'LIGHT' : 'DARK'),
                                     style: ShadowTheme.badgeFont(
                                       size: 9,

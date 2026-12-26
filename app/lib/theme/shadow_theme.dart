@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -15,7 +14,7 @@ enum AppThemeId {
   tacticalPaper('tactical_paper', 'Tactical Paper', 'Topo Bone + Safety Orange', true),
   liquidChrome('liquid_chrome', 'Liquid Chrome', 'Graphite + Frosted Cobalt', false),
   daylightSport('daylight_sport', 'Daylight Sport', 'Pure White + Hyper Cobalt', true),
-  aeroGlass('aero_glass', 'Aero Glass', 'Frosted prism + 120Hz living glass', false);
+  aeroGlass('aero_glass', 'Liquid Glass', 'Specular liquid glass · Cool & fluid', false);
 
   final String wire;
   final String name;
@@ -647,13 +646,13 @@ class TacticalPanel extends StatelessWidget {
   }
 }
 
-/// Realistic frosted & smoothly animated specular glass surface (120Hz capable).
-class GlassSurface extends StatefulWidget {
+/// GPU-cached specular Liquid Glass surface (zero offscreen blur passes,
+/// zero per-card tickers — keeps CPU, GPU, and battery temperature low).
+class GlassSurface extends StatelessWidget {
   final Widget child;
   final double borderRadius;
   final EdgeInsetsGeometry padding;
   final Color? borderColor;
-  final double blurSigma;
 
   const GlassSurface({
     super.key,
@@ -661,86 +660,47 @@ class GlassSurface extends StatefulWidget {
     this.borderRadius = 18,
     this.padding = const EdgeInsets.all(16),
     this.borderColor,
-    this.blurSigma = 18,
   });
 
   @override
-  State<GlassSurface> createState() => _GlassSurfaceState();
-}
-
-class _GlassSurfaceState extends State<GlassSurface>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _sheenCtrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _sheenCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 5600),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _sheenCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(widget.borderRadius);
-    return ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: widget.blurSigma,
-          sigmaY: widget.blurSigma,
+    final radius = BorderRadius.circular(borderRadius);
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+      padding: padding,
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Colors.white.withValues(alpha: 0.16),
+            ShadowTheme.surface,
+            ShadowTheme.signalRed.withValues(alpha: 0.08),
+          ],
+          stops: const [0.0, 0.48, 1.0],
         ),
-        child: RepaintBoundary(
-          child: AnimatedBuilder(
-            animation: _sheenCtrl,
-            builder: (_, child) {
-              final t = _sheenCtrl.value;
-              final sweep = -1.2 + t * 2.4;
-              return Container(
-                padding: widget.padding,
-                decoration: BoxDecoration(
-                  borderRadius: radius,
-                  gradient: LinearGradient(
-                    begin: Alignment(sweep - 0.7, -1.0),
-                    end: Alignment(sweep + 0.7, 1.0),
-                    colors: [
-                      Colors.white.withValues(alpha: 0.14),
-                      ShadowTheme.surface,
-                      ShadowTheme.signalRed.withValues(alpha: 0.08),
-                    ],
-                    stops: const [0.0, 0.52, 1.0],
-                  ),
-                  border: Border.all(
-                    color: widget.borderColor ?? ShadowTheme.border,
-                    width: 1.1,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.28),
-                      blurRadius: 18,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: child,
-              );
-            },
-            child: widget.child,
+        border: Border.all(
+          color: borderColor ?? ShadowTheme.border,
+          width: 1.1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.24),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
           ),
-        ),
+        ],
       ),
+      child: child,
     );
   }
 }
 
-/// 120Hz living caustic light orbs & drifting glass prism planes behind frosted UI.
+/// Low-power living Liquid Glass backdrop: pre-rasterizes 3 static orb textures
+/// inside RepaintBoundary and moves them with GPU matrix transforms only,
+/// automatically pausing when the app goes to background.
 class LivingGlassBackdrop extends StatefulWidget {
   const LivingGlassBackdrop({super.key});
 
@@ -749,121 +709,132 @@ class LivingGlassBackdrop extends StatefulWidget {
 }
 
 class _LivingGlassBackdropState extends State<LivingGlassBackdrop>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _ctrl;
+
+  static final Widget _cyanOrb = RepaintBoundary(
+    child: Container(
+      width: 340,
+      height: 340,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          colors: [
+            const Color(0xFF5CE1E6).withValues(alpha: 0.30),
+            const Color(0xFF5CE1E6).withValues(alpha: 0.10),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.55, 1.0],
+        ),
+      ),
+    ),
+  );
+
+  static final Widget _indigoOrb = RepaintBoundary(
+    child: Container(
+      width: 380,
+      height: 380,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          colors: [
+            const Color(0xFF4F46E5).withValues(alpha: 0.30),
+            const Color(0xFF4F46E5).withValues(alpha: 0.10),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.55, 1.0],
+        ),
+      ),
+    ),
+  );
+
+  static final Widget _skyOrb = RepaintBoundary(
+    child: Container(
+      width: 300,
+      height: 300,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          colors: [
+            const Color(0xFF0EA5E9).withValues(alpha: 0.24),
+            const Color(0xFF0EA5E9).withValues(alpha: 0.08),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.55, 1.0],
+        ),
+      ),
+    ),
+  );
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 14),
+      duration: const Duration(seconds: 20),
     )..repeat();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (!_ctrl.isAnimating) _ctrl.repeat();
+    } else {
+      if (_ctrl.isAnimating) _ctrl.stop();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ctrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: _ctrl,
-        builder: (_, __) => CustomPaint(
-          painter: _LivingGlassPainter(_ctrl.value),
-          size: Size.infinite,
-        ),
+    return ColoredBox(
+      color: const Color(0xFF050912),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final w = constraints.maxWidth;
+          final h = constraints.maxHeight;
+          return AnimatedBuilder(
+            animation: _ctrl,
+            builder: (_, __) {
+              final a = _ctrl.value * 2 * math.pi;
+              return Stack(
+                children: [
+                  Transform.translate(
+                    offset: Offset(
+                      w * (0.05 + 0.20 * math.sin(a)),
+                      h * (0.06 + 0.12 * math.cos(a)),
+                    ),
+                    child: _cyanOrb,
+                  ),
+                  Transform.translate(
+                    offset: Offset(
+                      w * (0.35 - 0.18 * math.cos(a * 0.8 + 1.1)),
+                      h * (0.34 + 0.16 * math.sin(a * 0.9)),
+                    ),
+                    child: _indigoOrb,
+                  ),
+                  Transform.translate(
+                    offset: Offset(
+                      w * (0.18 + 0.22 * math.sin(a + 2.3)),
+                      h * (0.64 - 0.12 * math.cos(a * 1.1)),
+                    ),
+                    child: _skyOrb,
+                  ),
+                ],
+              );
+            },
+          );
+        },
       ),
     );
   }
-}
-
-class _LivingGlassPainter extends CustomPainter {
-  final double t;
-
-  const _LivingGlassPainter(this.t);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final a = t * 2 * math.pi;
-
-    // Deep midnight obsidian-indigo base
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()..color = const Color(0xFF050912),
-    );
-
-    void drawOrb(Offset center, double radius, Color color, double alpha) {
-      final paint = Paint()
-        ..shader = RadialGradient(
-          colors: [
-            color.withValues(alpha: alpha),
-            color.withValues(alpha: alpha * 0.35),
-            Colors.transparent,
-          ],
-          stops: const [0.0, 0.55, 1.0],
-        ).createShader(Rect.fromCircle(center: center, radius: radius));
-      canvas.drawCircle(center, radius, paint);
-    }
-
-    drawOrb(
-      Offset(
-        size.width * (0.25 + 0.22 * math.sin(a)),
-        size.height * (0.22 + 0.14 * math.cos(a)),
-      ),
-      size.width * 0.62,
-      const Color(0xFF5CE1E6),
-      0.34,
-    );
-    drawOrb(
-      Offset(
-        size.width * (0.78 - 0.20 * math.cos(a * 0.8 + 1.1)),
-        size.height * (0.52 + 0.18 * math.sin(a * 0.9)),
-      ),
-      size.width * 0.68,
-      const Color(0xFF4F46E5),
-      0.34,
-    );
-    drawOrb(
-      Offset(
-        size.width * (0.45 + 0.24 * math.sin(a + 2.3)),
-        size.height * (0.84 - 0.14 * math.cos(a * 1.1)),
-      ),
-      size.width * 0.55,
-      const Color(0xFF0EA5E9),
-      0.28,
-    );
-
-    // Subtle drifting diagonal glass refraction ribbon
-    final ribbonX = size.width * (0.15 + 0.7 * (0.5 + 0.5 * math.sin(a)));
-    final ribbonPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          Colors.white.withValues(alpha: 0.0),
-          Colors.white.withValues(alpha: 0.07),
-          const Color(0xFF5CE1E6).withValues(alpha: 0.06),
-          Colors.white.withValues(alpha: 0.0),
-        ],
-      ).createShader(
-        Rect.fromLTWH(ribbonX - 90, 0, 180, size.height),
-      );
-    final path = Path()
-      ..moveTo(ribbonX - 120, 0)
-      ..lineTo(ribbonX + 40, 0)
-      ..lineTo(ribbonX + 180, size.height)
-      ..lineTo(ribbonX + 20, size.height)
-      ..close();
-    canvas.drawPath(path, ribbonPaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _LivingGlassPainter oldDelegate) =>
-      oldDelegate.t != t;
 }
 
 class RadarRingPainter extends CustomPainter {
