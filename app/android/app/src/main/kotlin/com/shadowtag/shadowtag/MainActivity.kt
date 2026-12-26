@@ -51,7 +51,6 @@ class MainActivity : FlutterActivity() {
 
     private var pendingHcPermResult: MethodChannel.Result? = null
     private var fitnessChannel: MethodChannel? = null
-    private var playUpdater: PlayInAppUpdater? = null
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pendingNotification: Triple<String, String, ByteArray?>? = null
 
@@ -72,8 +71,6 @@ class MainActivity : FlutterActivity() {
         try {
             pending?.success(false)
         } catch (_: Throwable) {}
-        playUpdater?.dispose()
-        playUpdater = null
         fitnessChannel = null
         super.onDestroy()
     }
@@ -116,7 +113,6 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         window?.decorView?.post { applySavedRefreshRate() }
-        playUpdater?.onResume()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -336,29 +332,11 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
-        val uChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updaterChannelName)
-        playUpdater?.dispose()
-        playUpdater = PlayInAppUpdater(this, uChannel)
-        uChannel.setMethodCallHandler { call, result ->
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updaterChannelName)
+            .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getCacheDir" -> {
                         result.success(cacheDir.absolutePath)
-                    }
-                    "getDistributionFlavor" -> {
-                        result.success(BuildConfig.FLAVOR)
-                    }
-                    "checkPlayUpdate" -> {
-                        playUpdater?.checkForPlayUpdate(result)
-                            ?: result.success(mapOf("available" to false, "supported" to false))
-                    }
-                    "startPlayUpdate" -> {
-                        val immediate = call.argument<Boolean>("immediate") ?: false
-                        playUpdater?.startPlayUpdate(immediate, result)
-                            ?: result.success(false)
-                    }
-                    "completePlayUpdate" -> {
-                        playUpdater?.completePlayUpdate(result)
-                            ?: result.success(false)
                     }
                     "cleanupUpdateApk" -> {
                         cleanupCachedUpdateApk()
@@ -369,10 +347,6 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     "installApk" -> {
-                        if (BuildConfig.FLAVOR == "play") {
-                            result.success(false)
-                            return@setMethodCallHandler
-                        }
                         val path = call.argument<String>("path") ?: ""
                         if (path.isEmpty()) {
                             result.error("INVALID_PATH", "APK path is empty", null)
@@ -453,7 +427,6 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        playUpdater?.onActivityResult(requestCode, resultCode)
         if (requestCode == reqHealthConnect) {
             val res = pendingHcPermResult
             pendingHcPermResult = null

@@ -1,26 +1,13 @@
-import java.io.FileInputStream
-import java.util.Properties
-
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-val keystorePropertiesFile = rootProject.file("key.properties")
-val keystoreProperties = Properties()
-if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
-}
-
 android {
     namespace = "com.shadowtag.shadowtag"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = "28.2.13676358"
-
-    buildFeatures {
-        buildConfig = true
-    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -52,32 +39,10 @@ android {
         }
     }
 
-    signingConfigs {
-        if (keystorePropertiesFile.exists()) {
-            create("release") {
-                keyAlias = keystoreProperties.getProperty("keyAlias")
-                keyPassword = keystoreProperties.getProperty("keyPassword")
-                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile").removePrefix("../"))
-                storePassword = keystoreProperties.getProperty("storePassword")
-            }
-        }
-    }
-
-    flavorDimensions += "distribution"
-    productFlavors {
-        create("direct") {
-            dimension = "distribution"
-            signingConfig = signingConfigs.getByName("debug")
-        }
-        create("play") {
-            dimension = "distribution"
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
-        }
-    }
-
     buildTypes {
         release {
-            // Signing is configured per productFlavor (play uses upload-keystore.jks; direct keeps sideload compat).
+            // Keep debug signing so direct GitHub OTA updates install seamlessly over existing devices.
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -101,6 +66,4 @@ flutter {
 dependencies {
     implementation("androidx.health.connect:connect-client:1.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    "playImplementation"("com.google.android.play:app-update:2.1.0")
-    "playImplementation"("com.google.android.play:app-update-ktx:2.1.0")
 }

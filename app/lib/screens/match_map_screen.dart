@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/game_models.dart';
 import '../services/game_engine.dart';
@@ -108,47 +107,6 @@ class _MatchMapScreenState extends State<MatchMapScreen>
     await StatsService.setSatelliteMap(next);
   }
 
-  Future<bool> _ensureLocationDisclosure() async {
-    const key = 'shadowtag_location_disclosed';
-    final prefs = await SharedPreferences.getInstance();
-    if (prefs.getBool(key) == true) return true;
-    if (!mounted) return false;
-    final agreed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: ShadowTheme.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: ShadowTheme.border),
-        ),
-        title: const Text(
-          'Location Access for Live Matches',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-        content: Text(
-          'ShadowTag uses your precise GPS location only while you are inside an active match to display your position on the map, check safe-zone bounds, and generate Runner radar pings.\n\nCoordinates are cleared automatically when the match ends.',
-          style: TextStyle(color: ShadowTheme.textSecondary, height: 1.4),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Not Now'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Allow & Continue'),
-          ),
-        ],
-      ),
-    );
-    if (agreed == true) {
-      await prefs.setBool(key, true);
-      return true;
-    }
-    return false;
-  }
-
   Future<void> _recenterToMyLocation(LatLng fallback) async {
     if (_locating) return;
     if (_localGps != null) {
@@ -167,11 +125,6 @@ class _MatchMapScreenState extends State<MatchMapScreen>
       var perm = await Geolocator.checkPermission();
       if (!mounted) return;
       if (perm == LocationPermission.denied) {
-        final ok = await _ensureLocationDisclosure();
-        if (!ok || !mounted) {
-          _mapController.move(fallback, 16);
-          return;
-        }
         perm = await Geolocator.requestPermission();
         if (!mounted) return;
       }
@@ -307,8 +260,6 @@ class _MatchMapScreenState extends State<MatchMapScreen>
       var perm = await Geolocator.checkPermission();
       if (!mounted) return;
       if (perm == LocationPermission.denied) {
-        final ok = await _ensureLocationDisclosure();
-        if (!ok || !mounted) return;
         perm = await Geolocator.requestPermission();
         if (!mounted) return;
       }
@@ -521,16 +472,14 @@ class _MatchMapScreenState extends State<MatchMapScreen>
         fitnessEnabled: _fitnessEnabled,
         initialTab: initialTab,
         mutedSenderIds: _mutedSenderIds,
-        onToggleMute: (senderId, nickname, reported) {
+        onToggleMute: (senderId, nickname, _) {
           setState(() {
-            if (_mutedSenderIds.contains(senderId) && !reported) {
+            if (_mutedSenderIds.contains(senderId)) {
               _mutedSenderIds.remove(senderId);
               _showToast('UNMUTED ${nickname.toUpperCase()}');
             } else {
               _mutedSenderIds.add(senderId);
-              _showToast(reported
-                  ? 'REPORTED & MUTED'
-                  : 'MUTED ${nickname.toUpperCase()}');
+              _showToast('MUTED ${nickname.toUpperCase()}');
             }
           });
         },
@@ -2084,11 +2033,6 @@ class _SquadAndRadioSheetState extends State<_SquadAndRadioSheet> {
                                                   : 'Mute ${msg.senderNickname}',
                                             ),
                                           ),
-                                          if (!isMuted)
-                                            const PopupMenuItem(
-                                              value: 'report',
-                                              child: Text('Report & Mute'),
-                                            ),
                                         ],
                                       ),
                                   ],

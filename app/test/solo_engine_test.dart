@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadowtag/config.dart';
 import 'package:shadowtag/services/game_engine.dart';
@@ -6,17 +5,6 @@ import 'package:shadowtag/services/geo_math.dart';
 import 'package:shadowtag/services/update_service.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-
-  tearDown(() {
-    UpdateService.setPlayStoreOverrideForTest(null);
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-      const MethodChannel('com.shadowtag.app/updater'),
-      null,
-    );
-  });
-
   group('Config & Models', () {
     test('buildRoomWebSocketUri normalizes https and trailing slashes', () {
       final uri = buildRoomWebSocketUri(
@@ -69,75 +57,6 @@ void main() {
       expect(queue.firstWhere((m) => m['type'] == 'location_update')['lat'], 2);
       expect(queue.any((m) => m['type'] == 'use_item'), isTrue);
       expect(queue.any((m) => m['type'] == 'tag_by_code'), isTrue);
-    });
-
-    test('Play Store in-app update flow checks, tracks download, and completes',
-        () async {
-      const channel = MethodChannel('com.shadowtag.app/updater');
-      var startedImmediateArg = true;
-      var completedCalled = false;
-
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, (call) async {
-        switch (call.method) {
-          case 'checkPlayUpdate':
-            return <String, dynamic>{
-              'available': true,
-              'downloaded': false,
-              'availableVersionCode': 46,
-            };
-          case 'startPlayUpdate':
-            final args = (call.arguments as Map?)?.cast<String, dynamic>();
-            startedImmediateArg = args?['immediate'] == true;
-            return true;
-          case 'completePlayUpdate':
-            completedCalled = true;
-            return true;
-          default:
-            return null;
-        }
-      });
-
-      UpdateService.setPlayStoreOverrideForTest(true);
-      final release = await UpdateService.checkForUpdate();
-      expect(release, isNotNull);
-      expect(release!.isPlayStoreUpdate, isTrue);
-      expect(release.tagName, 'Build 46');
-
-      await UpdateService.startBackgroundDownload(release);
-      expect(startedImmediateArg, isFalse);
-      expect(UpdateService.downloadState.value.isDownloading, isTrue);
-
-      final codec = const StandardMethodCodec();
-      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .handlePlatformMessage(
-        'com.shadowtag.app/updater',
-        codec.encodeMethodCall(
-          const MethodCall('onPlayUpdateState', <String, dynamic>{
-            'status': 'downloading',
-            'bytesDownloaded': 50,
-            'totalBytesToDownload': 100,
-          }),
-        ),
-        (_) {},
-      );
-      expect(UpdateService.downloadState.value.progress, closeTo(0.5, 1e-6));
-
-      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .handlePlatformMessage(
-        'com.shadowtag.app/updater',
-        codec.encodeMethodCall(
-          const MethodCall('onPlayUpdateState', <String, dynamic>{
-            'status': 'downloaded',
-            'bytesDownloaded': 100,
-            'totalBytesToDownload': 100,
-          }),
-        ),
-        (_) {},
-      );
-      expect(UpdateService.downloadState.value.isDownloading, isFalse);
-      expect(UpdateService.downloadState.value.readyToRestart, isTrue);
-      expect(completedCalled, isTrue);
     });
   });
 }

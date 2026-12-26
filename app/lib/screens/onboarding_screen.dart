@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../config.dart';
 import '../services/stats_service.dart';
-import '../services/update_service.dart';
 import '../theme/shadow_theme.dart';
 import 'auth_sheet.dart';
 import 'home_screen.dart';
@@ -53,7 +51,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   Future<void> _pickCalendarBirthDate() async {
     final now = DateTime.now();
-    final safeLast = DateTime(now.year, now.month, now.day);
+    final safeLast = DateTime(now.year - 5, now.month, now.day);
     final rawInitial = _birthDate ?? DateTime(now.year - 18, now.month, now.day);
     final initial = rawInitial.isAfter(safeLast) ? safeLast : rawInitial;
     final picked = await showDatePicker(
@@ -102,12 +100,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       return;
     }
     final age = _computeAge(_birthDate!);
-    if (age < 13) {
-      setState(
-        () => _error = 'ShadowTag requires players to be at least 13 years old.',
-      );
-      return;
-    }
     await StatsService.saveOnboardingProfile(
       nickname: name,
       birthDate: _birthDate!,
@@ -354,18 +346,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           ElevatedButton(
             onPressed: _continueFromProfile,
             child: const Text('Continue'),
-          ),
-          const SizedBox(height: 12),
-          TextButton(
-            onPressed: () => UpdateService.openReleasePage(privacyPolicyUrl),
-            child: Text(
-              'Players must be 13+ · Read Privacy Policy',
-              textAlign: TextAlign.center,
-              style: ShadowTheme.bodyFont(
-                size: 12,
-                color: ShadowTheme.textSecondary,
-              ),
-            ),
           ),
         ],
       ),
