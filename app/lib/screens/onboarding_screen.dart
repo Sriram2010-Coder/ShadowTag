@@ -92,7 +92,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Future<void> _continueFromProfile() async {
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
-      setState(() => _error = 'Enter your player name.');
+      setState(() => _error = 'Enter your username.');
       return;
     }
     if (_birthDate == null) {
@@ -235,7 +235,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           const SizedBox(height: 26),
 
           Text(
-            'PLAYER NAME',
+            'USERNAME',
             style: ShadowTheme.badgeFont(
               size: 10.5,
               color: ShadowTheme.textSecondary,
@@ -247,7 +247,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             maxLength: 20,
             textCapitalization: TextCapitalization.words,
             decoration: const InputDecoration(
-              hintText: 'Enter your nickname',
+              hintText: 'Enter your username',
               counterText: '',
               prefixIcon: Icon(Icons.person_outline_rounded),
             ),

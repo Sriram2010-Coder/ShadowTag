@@ -219,4 +219,12 @@ class StatsService {
     await prefs.setString(_kBirthDateIso, birthDate.toIso8601String());
     await prefs.setInt(_kAge, age);
   }
+
+  static Future<String> saveNickname(String nickname) async {
+    final prefs = await SharedPreferences.getInstance();
+    final clean = nickname.trim().isEmpty ? 'Shadow' : nickname.trim();
+    await prefs.setString(_kNickname, clean);
+    unawaited(AuthService.syncNow());
+    return clean;
+  }
 }

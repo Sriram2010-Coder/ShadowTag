@@ -241,6 +241,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _editUsernameDialog() async {
+    final ctrl = TextEditingController(text: _nickname);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: ShadowTheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: ShadowTheme.border),
+        ),
+        title: const Text('Username'),
+        content: TextField(
+          controller: ctrl,
+          maxLength: 20,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(
+            hintText: 'Enter your username',
+            counterText: '',
+            prefixIcon: Icon(Icons.person_outline_rounded),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (!mounted || result == null || result.isEmpty) return;
+    final saved = await StatsService.saveNickname(result);
+    if (!mounted) return;
+    setState(() => _nickname = saved);
+  }
+
   Future<void> _setRefreshRate(int hz) async {
     setState(() => _refreshRateHz = hz);
     await StatsService.setRefreshRateHz(hz);
@@ -369,9 +410,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             children: [
                               Row(
                                 children: [
-                                  Icon(
-                                    Icons.sync_rounded,
-                                    color: ShadowTheme.signalRed,
+                                  CircleAvatar(
+                                    radius: 18,
+                                    backgroundColor:
+                                        ShadowTheme.surfaceElevated,
+                                    child: Text(
+                                      _nickname[0].toUpperCase(),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                        color: Colors.white,
+                                      ),
+                                    ),
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
@@ -379,18 +428,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        const Text(
-                                          'Sync across devices',
-                                          style: TextStyle(
+                                        Text(
+                                          _nickname,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
                                             fontWeight: FontWeight.w800,
+                                            fontSize: 15,
                                           ),
                                         ),
                                         Text(
-                                          'Save wins, stats & password recovery',
+                                          'Sign in to sync across devices',
                                           style: ShadowTheme.bodyFont(size: 12),
                                         ),
                                       ],
                                     ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Edit username',
+                                    icon: Icon(
+                                      Icons.edit_outlined,
+                                      size: 18,
+                                      color: ShadowTheme.textSecondary,
+                                    ),
+                                    onPressed: _editUsernameDialog,
                                   ),
                                 ],
                               ),
@@ -443,16 +503,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        Text(
-                                          _account!.email,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w800,
-                                            fontSize: 13.5,
-                                          ),
+                                        Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                _nickname,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w800,
+                                                  fontSize: 15,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 4),
+                                            GestureDetector(
+                                              onTap: _editUsernameDialog,
+                                              child: Icon(
+                                                Icons.edit_outlined,
+                                                size: 15,
+                                                color:
+                                                    ShadowTheme.textSecondary,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                         Text(
-                                          'Synced',
+                                          'Synced · ${_account!.email}',
+                                          overflow: TextOverflow.ellipsis,
                                           style: ShadowTheme.badgeFont(
                                             size: 10,
                                             color: ShadowTheme.runnerAccent,

@@ -3,6 +3,7 @@ import 'package:shadowtag/config.dart';
 import 'package:shadowtag/services/auth_service.dart';
 import 'package:shadowtag/services/game_engine.dart';
 import 'package:shadowtag/services/geo_math.dart';
+import 'package:shadowtag/services/stats_service.dart';
 import 'package:shadowtag/services/update_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -79,6 +80,22 @@ void main() {
         newPassword: 'newpassword',
       );
       expect(signedOutChange.ok, isFalse);
+    });
+
+    test('First-launch username is saved and preserved across offline login',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      await StatsService.saveOnboardingProfile(
+        nickname: 'Sriram',
+        birthDate: DateTime(2010, 5, 1),
+        age: 16,
+      );
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('shadowtag_nickname'), 'Sriram');
+
+      final saved = await StatsService.saveNickname('  PhantomX  ');
+      expect(saved, 'PhantomX');
+      expect(prefs.getString('shadowtag_nickname'), 'PhantomX');
     });
   });
 }

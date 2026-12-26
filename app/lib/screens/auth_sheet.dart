@@ -340,7 +340,7 @@ class _AuthSheetState extends State<AuthSheet> {
                 controller: _nameCtrl,
                 maxLength: 20,
                 decoration: const InputDecoration(
-                  hintText: 'Nickname',
+                  hintText: 'Username',
                   counterText: '',
                   prefixIcon: Icon(Icons.person_outline),
                 ),

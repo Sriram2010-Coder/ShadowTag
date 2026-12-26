@@ -160,8 +160,14 @@ class AuthService {
     await prefs.setString(_kToken, token);
     await prefs.setString(_kEmail, user['email'] as String);
     await prefs.setString(_kUserId, user['id'] as String);
-    final nick = user['nickname'] as String?;
-    if (nick != null && nick.isNotEmpty) {
+    final nick = (user['nickname'] as String? ?? '').trim();
+    final localNick = (prefs.getString(_kNickname) ?? '').trim();
+    final keepCustomLocal = localNick.isNotEmpty &&
+        localNick != 'Shadow' &&
+        (nick.isEmpty || nick == 'Shadow');
+    if (keepCustomLocal && !token.startsWith('offline_')) {
+      unawaited(syncNow());
+    } else if (!keepCustomLocal && nick.isNotEmpty) {
       await prefs.setString(_kNickname, nick);
     }
     if (stats != null) {
@@ -686,7 +692,8 @@ class AuthService {
       final stats = await StatsService.load();
       final unlocked = await StatsService.isFitnessUnlocked();
       final enabled = await StatsService.isFitnessEnabled();
-      final nick = prefs.getString(_kNickname) ?? session.nickname;
+      final storedNick = (prefs.getString(_kNickname) ?? '').trim();
+      final nick = storedNick.isNotEmpty ? storedNick : session.nickname;
 
       final res = await _sendJson(
         'PUT',

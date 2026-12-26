@@ -188,8 +188,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _saveNickname() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefNickname, _nicknameController.text.trim());
+    final saved = await StatsService.saveNickname(_nicknameController.text);
+    if (mounted && _nicknameController.text.trim() != saved) {
+      _nicknameController.text = saved;
+    }
   }
 
   String _generateRandomId() {
