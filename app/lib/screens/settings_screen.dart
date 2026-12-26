@@ -184,66 +184,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Padding(
                     padding: const EdgeInsets.only(left: 4, bottom: 6),
                     child: Text(
-                      'Appearance',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: ShadowTheme.textSecondary,
-                      ),
-                    ),
-                  ),
-                  Builder(
-                    builder: (tabCtx) => InkWell(
-                      borderRadius: BorderRadius.circular(18),
-                      onTap: () => DefaultTabController.of(tabCtx).animateTo(1),
-                      child: TacticalPanel(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 14,
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.palette_outlined,
-                              color: ShadowTheme.signalRed,
-                              size: 22,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text(
-                                    'Theme',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 15,
-                                    ),
-                                  ),
-                                  Text(
-                                    '${activeTheme.name} · ${AppThemeId.values.length} themes',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: ShadowTheme.textSecondary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              color: ShadowTheme.textSecondary,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  Padding(
-                    padding: const EdgeInsets.only(left: 4, bottom: 6),
-                    child: Text(
                       'Alerts',
                       style: TextStyle(
                         fontSize: 12,
