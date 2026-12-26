@@ -1,6 +1,7 @@
 mod auth;
 mod game_room;
 mod geo;
+mod legal;
 mod stealth;
 mod types;
 
@@ -9,6 +10,21 @@ use worker::{event, Context, Env, Headers, Method, Request, Response, Result};
 pub use game_room::GameRoom;
 
 const SITE_HTML: &str = include_str!("site.html");
+
+fn html_response(method: &Method, html: &str) -> Result<Response> {
+    let headers = Headers::new();
+    let _ = headers.set("content-type", "text/html; charset=utf-8");
+    let _ = headers.set("cache-control", "public, max-age=300");
+    let _ = headers.set("x-content-type-options", "nosniff");
+    let _ = headers.set("x-frame-options", "DENY");
+    let _ = headers.set("referrer-policy", "strict-origin-when-cross-origin");
+    let resp = if *method == Method::Head {
+        Response::empty()?
+    } else {
+        Response::ok(html)?
+    };
+    Ok(resp.with_headers(headers))
+}
 
 fn health_cors_headers() -> Headers {
     let headers = Headers::new();
@@ -35,18 +51,15 @@ async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
     let method = req.method();
 
     if matches!(method, Method::Get | Method::Head) && (path == "/" || path == "/index.html") {
-        let headers = Headers::new();
-        let _ = headers.set("content-type", "text/html; charset=utf-8");
-        let _ = headers.set("cache-control", "public, max-age=300");
-        let _ = headers.set("x-content-type-options", "nosniff");
-        let _ = headers.set("x-frame-options", "DENY");
-        let _ = headers.set("referrer-policy", "strict-origin-when-cross-origin");
-        let resp = if method == Method::Head {
-            Response::empty()?
-        } else {
-            Response::ok(SITE_HTML)?
-        };
-        return Ok(resp.with_headers(headers));
+        return html_response(&method, SITE_HTML);
+    }
+
+    if matches!(method, Method::Get | Method::Head) && path == "/privacy" {
+        return html_response(&method, legal::PRIVACY_HTML);
+    }
+
+    if matches!(method, Method::Get | Method::Head) && path == "/delete-account" {
+        return html_response(&method, legal::DELETE_ACCOUNT_HTML);
     }
 
     if path == "/health" {

@@ -11,6 +11,9 @@ worker/build/
 # Flutter / Android / iOS
 app/.dart_tool/
 app/rust_core/target/
+app/android/key.properties
+app/android/*.jks
+app/android/*.keystore
 app/.flutter-plugins
 app/.flutter-plugins-dependencies
 app/build/

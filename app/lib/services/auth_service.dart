@@ -451,6 +451,56 @@ class AuthService {
     await prefs.remove('shadowtag_fitness_enabled');
   }
 
+  /// Permanently deletes the user's account and synced stats from the server
+  /// and removes local credentials/stats from this device.
+  static Future<(bool ok, String? error)> deleteAccount() async {
+    final session = await loadSession();
+    if (session == null) {
+      return (false, 'No active signed-in account.');
+    }
+    if (!session.token.startsWith('offline_')) {
+      try {
+        final res = await _sendJson(
+          'DELETE',
+          '/auth/account',
+          token: session.token,
+        );
+        if (res.$1 < 200 || res.$1 >= 300) {
+          return (
+            false,
+            res.$2['error'] as String? ??
+                'Could not delete cloud account (HTTP ${res.$1}).',
+          );
+        }
+      } on SocketException {
+        return (
+          false,
+          'Connect to the internet to delete your cloud account and stats.',
+        );
+      } on TimeoutException {
+        return (
+          false,
+          'Timed out reaching server. Please retry when online.',
+        );
+      } catch (_) {
+        return (false, 'Could not reach server to delete account.');
+      }
+    }
+
+    final accounts = await _loadLocalAccounts();
+    accounts.remove(session.email.trim().toLowerCase());
+    await _saveLocalAccounts(accounts);
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kToken);
+    await prefs.remove(_kEmail);
+    await prefs.remove(_kUserId);
+    await StatsService.resetStats();
+    await prefs.remove('shadowtag_fitness_unlocked');
+    await prefs.remove('shadowtag_fitness_enabled');
+    return (true, null);
+  }
+
   /// Syncs local stats & nickname with the user's account when online.
   static Future<bool> syncNow() async {
     final session = await loadSession();

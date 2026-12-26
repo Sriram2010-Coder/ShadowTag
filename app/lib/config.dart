@@ -8,8 +8,15 @@ const String defaultWorkerWsUrl =
 /// Bump this number whenever an app update should migrate, reset, or wipe stored data.
 const int appStorageVersion = 2;
 
+/// Compile-time flag when building the Google Play Store AAB.
+const bool kIsPlayStoreBuild = bool.fromEnvironment('PLAY_STORE', defaultValue: false);
+
+/// Public Privacy Policy and Account Deletion URLs required for Google Play.
+const String privacyPolicyUrl = 'https://shadowtag-worker.sriramlekha378.workers.dev/privacy';
+const String accountDeletionUrl = 'https://shadowtag-worker.sriramlekha378.workers.dev/delete-account';
+
 /// Display version label.
-const String appVersionLabel = 'v3.0.0💎';
+const String appVersionLabel = 'v3.0.0🌟';
 
 /// GitHub repository slug used for in-app release update checks.
 const String githubRepoSlug = 'Sriram2010-Coder/ShadowTag';

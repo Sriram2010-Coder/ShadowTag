@@ -338,6 +338,9 @@ class MainActivity : FlutterActivity() {
                     "getCacheDir" -> {
                         result.success(cacheDir.absolutePath)
                     }
+                    "getDistributionFlavor" -> {
+                        result.success(BuildConfig.FLAVOR)
+                    }
                     "cleanupUpdateApk" -> {
                         cleanupCachedUpdateApk()
                         result.success(true)
@@ -347,6 +350,10 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     "installApk" -> {
+                        if (BuildConfig.FLAVOR == "play") {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
                         val path = call.argument<String>("path") ?: ""
                         if (path.isEmpty()) {
                             result.error("INVALID_PATH", "APK path is empty", null)

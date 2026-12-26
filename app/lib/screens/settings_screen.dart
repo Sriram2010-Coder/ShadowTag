@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../config.dart';
+import '../services/auth_service.dart';
 import '../services/fitness_integration_service.dart';
 import '../services/stats_service.dart';
 import '../services/update_service.dart';
@@ -29,6 +30,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Set<String> _connectedFitnessApps = {};
   Map<String, bool> _installedFitnessApps = {};
   AgentStats _stats = const AgentStats();
+  bool _isPlayStore = false;
+  bool _isSignedIn = false;
   int _secretTapCount = 0;
 
   @override
@@ -58,6 +61,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       installed[p.id] = await FitnessIntegrationService.isInstalled(p);
     }
     final stats = await StatsService.load();
+    final isPlay = await UpdateService.isPlayStoreDistribution();
+    final session = await AuthService.loadSession();
     if (!mounted) return;
     setState(() {
       _hapticsEnabled = haptics;
@@ -69,6 +74,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _connectedFitnessApps = connected;
       _installedFitnessApps = installed;
       _stats = stats;
+      _isPlayStore = isPlay;
+      _isSignedIn = session != null;
     });
   }
 
@@ -536,35 +543,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Checking for updates…')),
-                    );
-                    final release = await UpdateService.checkForUpdate();
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                    if (release != null) {
-                      await showUpdateNotificationSheet(context, release);
-                    } else {
-                      final err = UpdateService.lastCheckError;
+                if (_isPlayStore)
+                  OutlinedButton.icon(
+                    onPressed: () => UpdateService.openReleasePage(
+                      'https://play.google.com/store/apps/details?id=com.shadowtag.shadowtag',
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: ShadowTheme.textPrimary,
+                      side: BorderSide(color: ShadowTheme.borderBright),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: const Icon(Icons.shop_rounded, size: 18),
+                    label: const Text('Updates via Google Play'),
+                  )
+                else
+                  OutlinedButton.icon(
+                    onPressed: () async {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            err ?? 'You are on the latest version.',
-                          ),
-                        ),
+                        const SnackBar(content: Text('Checking for updates…')),
                       );
-                    }
-                  },
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: ShadowTheme.textPrimary,
-                    side: BorderSide(color: ShadowTheme.borderBright),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                      final release = await UpdateService.checkForUpdate();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                      if (release != null) {
+                        await showUpdateNotificationSheet(context, release);
+                      } else {
+                        final err = UpdateService.lastCheckError;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              err ?? 'You are on the latest version.',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: ShadowTheme.textPrimary,
+                      side: BorderSide(color: ShadowTheme.borderBright),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: const Icon(Icons.system_update_rounded, size: 18),
+                    label: const Text('Check for Updates'),
                   ),
-                  icon: const Icon(Icons.system_update_rounded, size: 18),
-                  label: const Text('Check for Updates'),
-                ),
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -626,7 +647,101 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 36),
+          const SizedBox(height: 16),
+
+          // Privacy & Account Policy
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 6),
+            child: Text(
+              'Privacy & Account',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: ShadowTheme.textSecondary,
+              ),
+            ),
+          ),
+          TacticalPanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () =>
+                      UpdateService.openReleasePage(privacyPolicyUrl),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: ShadowTheme.textPrimary,
+                    side: BorderSide(color: ShadowTheme.borderBright),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  icon: const Icon(Icons.privacy_tip_outlined, size: 18),
+                  label: const Text('Privacy Policy & Permissions'),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    if (!_isSignedIn) {
+                      await UpdateService.openReleasePage(accountDeletionUrl);
+                      return;
+                    }
+                    final confirm = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        backgroundColor: ShadowTheme.surface,
+                        title: const Text('Delete account?'),
+                        content: const Text(
+                          'This permanently deletes your ShadowTag account, email, recovery key, and cloud stats.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(ctx).pop(false),
+                            child: const Text('Cancel'),
+                          ),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: ShadowTheme.hunterAccent,
+                            ),
+                            onPressed: () => Navigator.of(ctx).pop(true),
+                            child: const Text('Delete'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirm != true) return;
+                    final (ok, err) = await AuthService.deleteAccount();
+                    await _load();
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          ok
+                              ? 'Account and cloud data deleted.'
+                              : (err ?? 'Could not delete account.'),
+                        ),
+                      ),
+                    );
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _isSignedIn
+                        ? ShadowTheme.hunterAccent
+                        : ShadowTheme.textPrimary,
+                    side: BorderSide(
+                      color: _isSignedIn
+                          ? ShadowTheme.hunterAccent
+                          : ShadowTheme.borderBright,
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                  label: Text(
+                    _isSignedIn
+                        ? 'Delete Account & Cloud Data'
+                        : 'Account Deletion Info',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
 
           // Hidden 5-tap Endurance trigger
           GestureDetector(

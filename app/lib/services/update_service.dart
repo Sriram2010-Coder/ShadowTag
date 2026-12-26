@@ -121,6 +121,25 @@ class UpdateService {
 
   static String? lastError;
   static String? lastCheckError;
+  static bool? _playStoreCache;
+
+  /// Returns true when running the Google Play Store build flavor (`play`),
+  /// where app updates are handled exclusively by Google Play.
+  static Future<bool> isPlayStoreDistribution() async {
+    if (kIsPlayStoreBuild) return true;
+    if (_playStoreCache != null) return _playStoreCache!;
+    if (!Platform.isAndroid) {
+      _playStoreCache = false;
+      return false;
+    }
+    try {
+      final flavor = await _channel.invokeMethod<String>('getDistributionFlavor');
+      _playStoreCache = (flavor == 'play');
+    } catch (_) {
+      _playStoreCache = false;
+    }
+    return _playStoreCache!;
+  }
 
   /// Pure-ASCII HTTP User-Agent header value (RFC 9110 forbids emojis in headers,
   /// which previously caused FormatException crashes on `v2.0.0🧨` / `v3.0.0🚀` builds).
@@ -175,6 +194,9 @@ class UpdateService {
 
   static Future<AppReleaseInfo?> checkForUpdate() async {
     lastCheckError = null;
+    if (await isPlayStoreDistribution()) {
+      return null;
+    }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
     try {
       final uri = Uri.parse(

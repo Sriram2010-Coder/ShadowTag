@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/game_models.dart';
 import '../services/game_engine.dart';
@@ -56,6 +57,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
   int? _pttPointer;
   int? _radioPointer;
   bool _radioMuted = false;
+  final Set<String> _mutedSenderIds = <String>{};
   String? _lastAutoPlayedRadioId;
   int? _oobStartedAtMs;
   String? _shownLockTagKey;
@@ -106,6 +108,47 @@ class _MatchMapScreenState extends State<MatchMapScreen>
     await StatsService.setSatelliteMap(next);
   }
 
+  Future<bool> _ensureLocationDisclosure() async {
+    const key = 'shadowtag_location_disclosed';
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(key) == true) return true;
+    if (!mounted) return false;
+    final agreed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: ShadowTheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: ShadowTheme.border),
+        ),
+        title: const Text(
+          'Location Access for Live Matches',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        content: Text(
+          'ShadowTag uses your precise GPS location only while you are inside an active match to display your position on the map, check safe-zone bounds, and generate Runner radar pings.\n\nCoordinates are cleared automatically when the match ends.',
+          style: TextStyle(color: ShadowTheme.textSecondary, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Not Now'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Allow & Continue'),
+          ),
+        ],
+      ),
+    );
+    if (agreed == true) {
+      await prefs.setBool(key, true);
+      return true;
+    }
+    return false;
+  }
+
   Future<void> _recenterToMyLocation(LatLng fallback) async {
     if (_locating) return;
     if (_localGps != null) {
@@ -124,6 +167,11 @@ class _MatchMapScreenState extends State<MatchMapScreen>
       var perm = await Geolocator.checkPermission();
       if (!mounted) return;
       if (perm == LocationPermission.denied) {
+        final ok = await _ensureLocationDisclosure();
+        if (!ok || !mounted) {
+          _mapController.move(fallback, 16);
+          return;
+        }
         perm = await Geolocator.requestPermission();
         if (!mounted) return;
       }
@@ -259,6 +307,8 @@ class _MatchMapScreenState extends State<MatchMapScreen>
       var perm = await Geolocator.checkPermission();
       if (!mounted) return;
       if (perm == LocationPermission.denied) {
+        final ok = await _ensureLocationDisclosure();
+        if (!ok || !mounted) return;
         perm = await Geolocator.requestPermission();
         if (!mounted) return;
       }
@@ -361,7 +411,8 @@ class _MatchMapScreenState extends State<MatchMapScreen>
       if (latest.id != _lastAutoPlayedRadioId &&
           latest.senderId != state.self.id &&
           latest.hasAudio &&
-          !_radioMuted) {
+          !_radioMuted &&
+          !_mutedSenderIds.contains(latest.senderId)) {
         _lastAutoPlayedRadioId = latest.id;
         _walkieTalkie.playBase64(latest.audioBase64!);
       }
@@ -469,6 +520,20 @@ class _MatchMapScreenState extends State<MatchMapScreen>
         walkieTalkie: _walkieTalkie,
         fitnessEnabled: _fitnessEnabled,
         initialTab: initialTab,
+        mutedSenderIds: _mutedSenderIds,
+        onToggleMute: (senderId, nickname, reported) {
+          setState(() {
+            if (_mutedSenderIds.contains(senderId) && !reported) {
+              _mutedSenderIds.remove(senderId);
+              _showToast('UNMUTED ${nickname.toUpperCase()}');
+            } else {
+              _mutedSenderIds.add(senderId);
+              _showToast(reported
+                  ? 'REPORTED & MUTED'
+                  : 'MUTED ${nickname.toUpperCase()}');
+            }
+          });
+        },
       ),
     );
   }
@@ -1736,11 +1801,16 @@ class _SquadAndRadioSheet extends StatefulWidget {
   final WalkieTalkieService walkieTalkie;
   final bool fitnessEnabled;
   final int initialTab;
+  final Set<String> mutedSenderIds;
+  final void Function(String senderId, String nickname, bool reported)
+      onToggleMute;
 
   const _SquadAndRadioSheet({
     required this.controller,
     required this.walkieTalkie,
     required this.fitnessEnabled,
+    required this.mutedSenderIds,
+    required this.onToggleMute,
     this.initialTab = 0,
   });
 
@@ -1929,6 +1999,8 @@ class _SquadAndRadioSheetState extends State<_SquadAndRadioSheet> {
                             itemBuilder: (_, i) {
                               final msg = widget.controller.radioMessages[i];
                               final isMe = msg.senderId == self.id;
+                              final isMuted = !isMe &&
+                                  widget.mutedSenderIds.contains(msg.senderId);
                               return Container(
                                 margin: const EdgeInsets.only(bottom: 8),
                                 padding: const EdgeInsets.all(12),
@@ -1946,27 +2018,38 @@ class _SquadAndRadioSheetState extends State<_SquadAndRadioSheet> {
                                             CrossAxisAlignment.start,
                                         children: [
                                           Text(
-                                            isMe ? 'You' : msg.senderNickname,
+                                            isMe
+                                                ? 'You'
+                                                : isMuted
+                                                    ? '${msg.senderNickname} (Muted)'
+                                                    : msg.senderNickname,
                                             style: TextStyle(
                                               fontSize: 11.5,
                                               fontWeight: FontWeight.w800,
-                                              color: teamColor,
+                                              color: isMuted
+                                                  ? ShadowTheme.textSecondary
+                                                  : teamColor,
                                             ),
                                           ),
                                           const SizedBox(height: 2),
                                           Text(
-                                            msg.hasAudio
-                                                ? 'Voice message (${((msg.durationMs ?? 1000) / 1000).ceil()}s)'
-                                                : (msg.text ?? ''),
-                                            style: const TextStyle(
+                                            isMuted
+                                                ? 'Message hidden (player muted)'
+                                                : msg.hasAudio
+                                                    ? 'Voice message (${((msg.durationMs ?? 1000) / 1000).ceil()}s)'
+                                                    : (msg.text ?? ''),
+                                            style: TextStyle(
                                               fontSize: 13.5,
                                               fontWeight: FontWeight.w600,
+                                              color: isMuted
+                                                  ? ShadowTheme.textSecondary
+                                                  : null,
                                             ),
                                           ),
                                         ],
                                       ),
                                     ),
-                                    if (msg.hasAudio)
+                                    if (msg.hasAudio && !isMuted)
                                       IconButton(
                                         icon: Icon(
                                           Icons.play_circle_fill_rounded,
@@ -1975,6 +2058,38 @@ class _SquadAndRadioSheetState extends State<_SquadAndRadioSheet> {
                                         ),
                                         onPressed: () => widget.walkieTalkie
                                             .playBase64(msg.audioBase64!),
+                                      ),
+                                    if (!isMe)
+                                      PopupMenuButton<String>(
+                                        icon: Icon(
+                                          Icons.more_vert_rounded,
+                                          size: 18,
+                                          color: ShadowTheme.textSecondary,
+                                        ),
+                                        color: ShadowTheme.surface,
+                                        onSelected: (action) {
+                                          widget.onToggleMute(
+                                            msg.senderId,
+                                            msg.senderNickname,
+                                            action == 'report',
+                                          );
+                                          setState(() {});
+                                        },
+                                        itemBuilder: (_) => [
+                                          PopupMenuItem(
+                                            value: 'mute',
+                                            child: Text(
+                                              isMuted
+                                                  ? 'Unmute ${msg.senderNickname}'
+                                                  : 'Mute ${msg.senderNickname}',
+                                            ),
+                                          ),
+                                          if (!isMuted)
+                                            const PopupMenuItem(
+                                              value: 'report',
+                                              child: Text('Report & Mute'),
+                                            ),
+                                        ],
                                       ),
                                   ],
                                 ),

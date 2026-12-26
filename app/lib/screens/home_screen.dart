@@ -857,6 +857,59 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           );
                         },
                       ),
+                      IconButton(
+                        tooltip: 'Delete account',
+                        icon: Icon(
+                          Icons.delete_outline_rounded,
+                          color: ShadowTheme.hunterAccent,
+                        ),
+                        onPressed: () async {
+                          final confirm = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              backgroundColor: ShadowTheme.surface,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(20),
+                                side: BorderSide(color: ShadowTheme.border),
+                              ),
+                              title: const Text('Delete account?'),
+                              content: Text(
+                                'This permanently removes your email, cloud-synced stats, and recovery key.',
+                                style: TextStyle(
+                                  color: ShadowTheme.textSecondary,
+                                  height: 1.4,
+                                ),
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.of(ctx).pop(false),
+                                  child: const Text('Cancel'),
+                                ),
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: ShadowTheme.hunterAccent,
+                                  ),
+                                  onPressed: () => Navigator.of(ctx).pop(true),
+                                  child: const Text('Delete'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirm != true) return;
+                          final (ok, err) = await AuthService.deleteAccount();
+                          await _loadPrefsAndStats();
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                ok
+                                    ? 'Account and cloud data deleted.'
+                                    : (err ?? 'Could not delete account.'),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                       TextButton(
                         onPressed: () async {
                           await AuthService.logout();

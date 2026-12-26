@@ -162,7 +162,7 @@ fn is_valid_email(email: &str) -> bool {
 fn cors_headers() -> Headers {
     let headers = Headers::new();
     let _ = headers.set("Access-Control-Allow-Origin", "*");
-    let _ = headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS");
+    let _ = headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
     let _ = headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
     headers
 }
@@ -573,6 +573,65 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
                 .run()
                 .await;
         }
+        return Ok(Some(json_resp(&serde_json::json!({ "ok": true }), 200)?));
+    }
+
+    if path == "/auth/account" && method == worker::Method::Delete {
+        let db = env.d1("DB")?;
+        let Some((user, _)) = get_authenticated_user(req, &db).await? else {
+            return Ok(Some(err_resp("Unauthorized", 401)?));
+        };
+        ensure_recovery_table(&db).await?;
+        db.batch(vec![
+            db.prepare("DELETE FROM sessions WHERE user_id = ?")
+                .bind(&[JsValue::from_str(&user.id)])?,
+            db.prepare("DELETE FROM recovery_codes WHERE user_id = ?")
+                .bind(&[JsValue::from_str(&user.id)])?,
+            db.prepare("DELETE FROM user_stats WHERE user_id = ?")
+                .bind(&[JsValue::from_str(&user.id)])?,
+            db.prepare("DELETE FROM users WHERE id = ?")
+                .bind(&[JsValue::from_str(&user.id)])?,
+        ])
+        .await?;
+        return Ok(Some(json_resp(&serde_json::json!({ "ok": true }), 200)?));
+    }
+
+    if path == "/auth/delete-account" && method == worker::Method::Post {
+        let Ok(body) = req.json::<LoginBody>().await else {
+            return Ok(Some(err_resp("Invalid JSON", 400)?));
+        };
+        let email = body.email.unwrap_or_default().trim().to_lowercase();
+        let password = body.password.unwrap_or_default();
+        if email.is_empty() || password.is_empty() || password.len() > 128 {
+            return Ok(Some(err_resp("Invalid email or password.", 401)?));
+        }
+
+        let db = env.d1("DB")?;
+        let user = db
+            .prepare("SELECT id, email, nickname, password_hash, password_salt FROM users WHERE email = ?")
+            .bind(&[JsValue::from_str(&email)])?
+            .first::<UserRow>(None)
+            .await?;
+
+        let Some(user) = user else {
+            return Ok(Some(err_resp("Invalid email or password.", 401)?));
+        };
+        if !verify_password(&password, &user.password_hash, &user.password_salt) {
+            return Ok(Some(err_resp("Invalid email or password.", 401)?));
+        }
+
+        ensure_recovery_table(&db).await?;
+        db.batch(vec![
+            db.prepare("DELETE FROM sessions WHERE user_id = ?")
+                .bind(&[JsValue::from_str(&user.id)])?,
+            db.prepare("DELETE FROM recovery_codes WHERE user_id = ?")
+                .bind(&[JsValue::from_str(&user.id)])?,
+            db.prepare("DELETE FROM user_stats WHERE user_id = ?")
+                .bind(&[JsValue::from_str(&user.id)])?,
+            db.prepare("DELETE FROM users WHERE id = ?")
+                .bind(&[JsValue::from_str(&user.id)])?,
+        ])
+        .await?;
         return Ok(Some(json_resp(&serde_json::json!({ "ok": true }), 200)?));
     }
 
