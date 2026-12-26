@@ -716,7 +716,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
           const SizedBox(height: 20),
 
-          // Scram-style utility row
+          // Scram-style utility rows
           _RedUtilityTile(
             icon: Icons.help_outline_rounded,
             label: 'How it works',
@@ -725,6 +725,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 builder: (_) => const HowItWorksScreen(),
               ),
             ),
+          ),
+          const SizedBox(height: 10),
+          _RedUtilityTile(
+            icon: Icons.palette_outlined,
+            label: 'Themes · ${ShadowTheme.current.id.name}',
+            onTap: () async {
+              HapticFeedback.selectionClick();
+              await Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const SettingsScreen(initialTab: 1),
+                ),
+              );
+              await _loadPrefsAndStats();
+            },
           ),
         ],
       ),

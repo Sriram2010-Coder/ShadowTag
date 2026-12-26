@@ -11,7 +11,9 @@ import '../theme/shadow_theme.dart';
 import '../widgets/update_sheet.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  final int initialTab;
+
+  const SettingsScreen({super.key, this.initialTab = 0});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -154,6 +156,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       valueListenable: ShadowTheme.themeNotifier,
       builder: (_, activeTheme, __) => DefaultTabController(
         length: 2,
+        initialIndex: widget.initialTab.clamp(0, 1),
         child: Scaffold(
           appBar: AppBar(
             title: const Text(
@@ -198,6 +201,66 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 6),
+                    child: Text(
+                      'Appearance',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: ShadowTheme.textSecondary,
+                      ),
+                    ),
+                  ),
+                  Builder(
+                    builder: (tabCtx) => InkWell(
+                      borderRadius: BorderRadius.circular(18),
+                      onTap: () => DefaultTabController.of(tabCtx).animateTo(1),
+                      child: TacticalPanel(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.palette_outlined,
+                              color: ShadowTheme.signalRed,
+                              size: 22,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Theme',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${activeTheme.name} · ${AppThemeId.values.length} themes',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: ShadowTheme.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              color: ShadowTheme.textSecondary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
                   Padding(
                     padding: const EdgeInsets.only(left: 4, bottom: 6),
                     child: Text(
