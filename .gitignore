@@ -5,6 +5,8 @@
 worker/node_modules/
 worker/.wrangler/
 worker/dist/
+worker/target/
+worker/build/
 
 # Flutter / Android / iOS
 app/.dart_tool/
