@@ -8,14 +8,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config.dart';
 import '../models/game_models.dart';
-import '../services/auth_service.dart';
 import '../services/game_engine.dart';
 import '../services/stats_service.dart';
 import '../services/update_service.dart';
 import '../theme/shadow_theme.dart';
 import '../widgets/animated_mode_card.dart';
 import '../widgets/update_sheet.dart';
-import 'auth_sheet.dart';
 import 'how_it_works_sheet.dart';
 import 'lobby_screen.dart';
 import 'settings_screen.dart';
@@ -35,7 +33,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   String _playerId = '';
   AgentStats _stats = const AgentStats();
-  AuthAccount? _account;
   bool _fitnessEnabled = false;
   bool _isOffline = false;
   bool _checkingNetwork = false;
@@ -179,13 +176,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     final stats = await StatsService.load();
     final fitness = await StatsService.isFitnessEnabled();
-    final account = await AuthService.loadSession();
     if (!mounted) return;
     setState(() {
       _playerId = savedId!;
       _stats = stats;
       _fitnessEnabled = fitness;
-      _account = account;
       if (savedName != null && savedName.isNotEmpty) {
         _nicknameController.text = savedName;
       }
@@ -329,165 +324,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     await _loadPrefsAndStats();
-  }
-
-  Future<void> _openAuthSheet({
-    bool startInReset = false,
-    String? prefillEmail,
-  }) async {
-    HapticFeedback.selectionClick();
-    final signedIn = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: ShadowTheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (_) => AuthSheet(
-        initialNickname: _effectiveNickname,
-        startInReset: startInReset,
-        prefillEmail: prefillEmail,
-      ),
-    );
-    if (signedIn == true) {
-      await _loadPrefsAndStats();
-    }
-  }
-
-  Future<void> _openChangePasswordDialog() async {
-    final account = _account;
-    if (account == null) return;
-    final currentCtrl = TextEditingController();
-    final nextCtrl = TextEditingController();
-    String? dialogError;
-    bool saving = false;
-
-    final action = await showDialog<String>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: ShadowTheme.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: BorderSide(color: ShadowTheme.border),
-          ),
-          title: const Text('Change Password'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: currentCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  hintText: 'Current password',
-                  prefixIcon: Icon(Icons.lock_outline_rounded),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: nextCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  hintText: 'New password (min 6 chars)',
-                  prefixIcon: Icon(Icons.lock_reset_rounded),
-                ),
-              ),
-              if (dialogError != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  dialogError!,
-                  style: TextStyle(
-                    color: ShadowTheme.hunterAccent,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 6),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: saving
-                      ? null
-                      : () => Navigator.of(ctx).pop('forgot_otp'),
-                  child: const Text(
-                    'Forgot current password? Reset via Email OTP',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.of(ctx).pop('cancel'),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: saving
-                  ? null
-                  : () async {
-                      setDialogState(() {
-                        saving = true;
-                        dialogError = null;
-                      });
-                      final res = await AuthService.changePassword(
-                        currentPassword: currentCtrl.text,
-                        newPassword: nextCtrl.text,
-                      );
-                      if (!ctx.mounted) return;
-                      if (res.ok) {
-                        Navigator.of(ctx).pop('changed:${res.recoveryCode ?? ""}');
-                      } else {
-                        setDialogState(() {
-                          saving = false;
-                          dialogError =
-                              res.error ?? 'Could not update password.';
-                        });
-                      }
-                    },
-              child: saving
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Text('Update'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    currentCtrl.dispose();
-    nextCtrl.dispose();
-    if (!mounted || action == null || action == 'cancel') return;
-
-    if (action == 'forgot_otp') {
-      await _openAuthSheet(startInReset: true, prefillEmail: account.email);
-      return;
-    }
-
-    if (action.startsWith('changed:')) {
-      final newCode = action.substring('changed:'.length);
-      await _loadPrefsAndStats();
-      if (!mounted) return;
-      if (newCode.isNotEmpty) {
-        await showRecoveryCodeDialog(
-          context,
-          code: newCode,
-          title: 'Password updated · New key',
-        );
-      }
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Password updated!')),
-      );
-    }
   }
 
   Future<void> _openSettings() async {
@@ -890,249 +726,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 14),
-
-          // Account / Cross-device Sync Card
-          TacticalPanel(
-            padding: const EdgeInsets.all(16),
-            child: _account == null
-                ? Row(
-                    children: [
-                      Icon(
-                        Icons.sync_rounded,
-                        color: ShadowTheme.signalRed,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Sync across devices',
-                              style: TextStyle(fontWeight: FontWeight.w800),
-                            ),
-                            Text(
-                              'Sign in with email',
-                              style: ShadowTheme.bodyFont(size: 12),
-                            ),
-                          ],
-                        ),
-                      ),
-                      ElevatedButton(
-                        onPressed: _openAuthSheet,
-                        style: ElevatedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 10,
-                          ),
-                        ),
-                        child: const Text('Sign in'),
-                      ),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.verified_user_outlined,
-                            color: ShadowTheme.runnerAccent,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  _account!.email,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 13.5,
-                                  ),
-                                ),
-                                Text(
-                                  'Synced',
-                                  style: ShadowTheme.badgeFont(
-                                    size: 10,
-                                    color: ShadowTheme.runnerAccent,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () async {
-                              await AuthService.logout();
-                              await _loadPrefsAndStats();
-                            },
-                            child: Text(
-                              'Sign out',
-                              style: TextStyle(
-                                color: ShadowTheme.signalRed,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed: _openChangePasswordDialog,
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              side: BorderSide(color: ShadowTheme.border),
-                            ),
-                            icon: const Icon(Icons.lock_reset_rounded, size: 16),
-                            label: const Text(
-                              'Password',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              final (ok, code, err) =
-                                  await AuthService.regenerateRecoveryCode();
-                              if (!mounted) return;
-                              if (ok && code != null) {
-                                await showRecoveryCodeDialog(
-                                  context,
-                                  code: code,
-                                  title: 'New recovery key',
-                                );
-                              } else {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      err ?? 'Could not create recovery key.',
-                                    ),
-                                  ),
-                                );
-                              }
-                            },
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              side: BorderSide(color: ShadowTheme.border),
-                            ),
-                            icon: const Icon(Icons.key_rounded, size: 16),
-                            label: const Text(
-                              'Recovery Key',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              final ok = await AuthService.syncNow();
-                              await _loadPrefsAndStats();
-                              if (!mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    ok ? 'Synced!' : 'Sync failed (offline)',
-                                  ),
-                                ),
-                              );
-                            },
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              side: BorderSide(color: ShadowTheme.border),
-                            ),
-                            icon: const Icon(Icons.refresh_rounded, size: 16),
-                            label: const Text(
-                              'Sync',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              final confirm = await showDialog<bool>(
-                                context: context,
-                                builder: (ctx) => AlertDialog(
-                                  backgroundColor: ShadowTheme.surface,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(20),
-                                    side: BorderSide(color: ShadowTheme.border),
-                                  ),
-                                  title: const Text('Delete account?'),
-                                  content: Text(
-                                    'This permanently removes your email, cloud-synced stats, and recovery key.',
-                                    style: TextStyle(
-                                      color: ShadowTheme.textSecondary,
-                                      height: 1.4,
-                                    ),
-                                  ),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () =>
-                                          Navigator.of(ctx).pop(false),
-                                      child: const Text('Cancel'),
-                                    ),
-                                    ElevatedButton(
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor:
-                                            ShadowTheme.hunterAccent,
-                                      ),
-                                      onPressed: () =>
-                                          Navigator.of(ctx).pop(true),
-                                      child: const Text('Delete'),
-                                    ),
-                                  ],
-                                ),
-                              );
-                              if (confirm != true) return;
-                              final (ok, err) =
-                                  await AuthService.deleteAccount();
-                              await _loadPrefsAndStats();
-                              if (!mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    ok
-                                        ? 'Account and cloud data deleted.'
-                                        : (err ?? 'Could not delete account.'),
-                                  ),
-                                ),
-                              );
-                            },
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: ShadowTheme.hunterAccent,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              side: BorderSide(
-                                color: ShadowTheme.hunterAccent
-                                    .withValues(alpha: 0.45),
-                              ),
-                            ),
-                            icon: const Icon(
-                              Icons.delete_outline_rounded,
-                              size: 16,
-                            ),
-                            label: const Text(
-                              'Delete',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
           ),
           const SizedBox(height: 14),
 
