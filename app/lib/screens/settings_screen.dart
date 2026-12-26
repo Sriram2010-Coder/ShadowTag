@@ -181,13 +181,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 fontWeight: FontWeight.w800,
                 fontSize: 13.5,
               ),
-              tabs: const [
-                Tab(text: 'General'),
-                Tab(text: 'Themes (8)'),
+              tabs: [
+                const Tab(text: 'General'),
+                Tab(text: 'Themes (${AppThemeId.values.length})'),
               ],
             ),
           ),
-          body: TabBarView(
+          body: Stack(
+            children: [
+              if (activeTheme.isGlass)
+                const Positioned.fill(
+                  child: IgnorePointer(child: LivingGlassBackdrop()),
+                ),
+              TabBarView(
             children: [
               ListView(
                 padding: const EdgeInsets.all(16),
@@ -660,6 +666,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _buildThemesTab(activeTheme),
             ],
           ),
+            ],
+          ),
         ),
       ),
     );
@@ -764,7 +772,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Text(
-                                    p.isLight ? 'LIGHT' : 'DARK',
+                                    id.isGlass
+                                        ? '120Hz GLASS'
+                                        : (p.isLight ? 'LIGHT' : 'DARK'),
                                     style: ShadowTheme.badgeFont(
                                       size: 9,
                                       letterSpacing: 0.8,

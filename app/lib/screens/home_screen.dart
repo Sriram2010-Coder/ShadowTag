@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -384,7 +385,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             backgroundColor: Colors.transparent,
             body: Stack(
               children: [
-                if (isPlay)
+                if (ShadowTheme.isGlass)
+                  const Positioned.fill(
+                    child: IgnorePointer(child: LivingGlassBackdrop()),
+                  )
+                else if (isPlay)
                   Positioned.fill(
                     child: IgnorePointer(
                       child: CustomPaint(
@@ -421,38 +426,47 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   right: 56,
                   bottom: 14,
                   child: SafeArea(
-                    child: Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: ShadowTheme.glass,
-                        borderRadius: BorderRadius.circular(36),
-                        border: Border.all(color: ShadowTheme.borderBright),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(
-                              alpha: ShadowTheme.isLight ? 0.14 : 0.55,
-                            ),
-                            blurRadius: 24,
-                            offset: const Offset(0, 10),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(36),
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(
+                          sigmaX: ShadowTheme.isGlass ? 20 : 0,
+                          sigmaY: ShadowTheme.isGlass ? 20 : 0,
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: ShadowTheme.glass,
+                            borderRadius: BorderRadius.circular(36),
+                            border: Border.all(color: ShadowTheme.borderBright),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(
+                                  alpha: ShadowTheme.isLight ? 0.14 : 0.55,
+                                ),
+                                blurRadius: 24,
+                                offset: const Offset(0, 10),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                      child: Row(
-                        children: [
-                          _DockItem(
-                            icon: Icons.map_outlined,
-                            label: 'Play',
-                            selected: _tab == 0,
-                            onTap: () => setState(() => _tab = 0),
+                          child: Row(
+                            children: [
+                              _DockItem(
+                                icon: Icons.map_outlined,
+                                label: 'Play',
+                                selected: _tab == 0,
+                                onTap: () => setState(() => _tab = 0),
+                              ),
+                              _DockItem(
+                                icon: Icons.person_outline_rounded,
+                                label: 'You',
+                                initial: _effectiveNickname[0].toUpperCase(),
+                                selected: _tab == 1,
+                                onTap: () => setState(() => _tab = 1),
+                              ),
+                            ],
                           ),
-                          _DockItem(
-                            icon: Icons.person_outline_rounded,
-                            label: 'You',
-                            initial: _effectiveNickname[0].toUpperCase(),
-                            selected: _tab == 1,
-                            onTap: () => setState(() => _tab = 1),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -1128,31 +1142,61 @@ class _RedUtilityTileState extends State<_RedUtilityTile> {
         scale: _pressed ? 0.97 : 1.0,
         duration: const Duration(milliseconds: 110),
         curve: Curves.easeOutCubic,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-          decoration: BoxDecoration(
-            color: ShadowTheme.surface,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: ShadowTheme.border),
-          ),
-          child: Row(
-            children: [
-              Icon(widget.icon, color: ShadowTheme.signalRed, size: 22),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  widget.label,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: ShadowTheme.textPrimary,
-                  ),
+        child: ShadowTheme.isGlass
+            ? GlassSurface(
+                borderRadius: 18,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 15,
+                ),
+                child: Row(
+                  children: [
+                    Icon(widget.icon, color: ShadowTheme.signalRed, size: 22),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        widget.label,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: ShadowTheme.textPrimary,
+                        ),
+                      ),
+                    ),
+                    Icon(Icons.chevron_right_rounded,
+                        color: ShadowTheme.textSecondary),
+                  ],
+                ),
+              )
+            : Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 15,
+                ),
+                decoration: BoxDecoration(
+                  color: ShadowTheme.surface,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: ShadowTheme.border),
+                ),
+                child: Row(
+                  children: [
+                    Icon(widget.icon, color: ShadowTheme.signalRed, size: 22),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        widget.label,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: ShadowTheme.textPrimary,
+                        ),
+                      ),
+                    ),
+                    Icon(Icons.chevron_right_rounded,
+                        color: ShadowTheme.textSecondary),
+                  ],
                 ),
               ),
-              Icon(Icons.chevron_right_rounded, color: ShadowTheme.textSecondary),
-            ],
-          ),
-        ),
       ),
     );
   }
