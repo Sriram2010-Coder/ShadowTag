@@ -352,4 +352,24 @@ class UpdateService {
       }
     } catch (_) {}
   }
+
+  /// Clears all cached/temporary files (old APKs, map tiles, audio temp clips)
+  /// without touching saved stats, account tokens, or theme preferences.
+  static Future<void> clearAllCachedFiles() async {
+    try {
+      await _channel.invokeMethod<bool>('clearAllCache');
+    } catch (_) {}
+    await cleanupDownloadedUpdate();
+    try {
+      final tempDir = Directory.systemTemp;
+      if (await tempDir.exists()) {
+        await for (final entity in tempDir.list()) {
+          final name = entity.path.split('/').last;
+          if (name.startsWith('shadowtag_')) {
+            await entity.delete(recursive: true);
+          }
+        }
+      }
+    } catch (_) {}
+  }
 }

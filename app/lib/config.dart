@@ -6,10 +6,10 @@ const String defaultWorkerWsUrl =
     'wss://shadowtag-worker.sriramlekha378.workers.dev';
 
 /// Bump this number whenever an app update should migrate, reset, or wipe stored data.
-const int appStorageVersion = 1;
+const int appStorageVersion = 2;
 
 /// Display version label.
-const String appVersionLabel = 'v2.0.0⚡';
+const String appVersionLabel = 'v2.0.0🚀';
 
 /// GitHub repository slug used for in-app release update checks.
 const String githubRepoSlug = 'Sriram2010-Coder/ShadowTag';

@@ -91,6 +91,21 @@ class MainActivity : FlutterActivity() {
         } catch (_: Throwable) {}
     }
 
+    private fun clearAppCaches() {
+        fun deleteChildren(dir: File?) {
+            if (dir == null || !dir.exists()) return
+            dir.listFiles()?.forEach { child ->
+                try {
+                    child.deleteRecursively()
+                } catch (_: Throwable) {}
+            }
+        }
+        try {
+            deleteChildren(cacheDir)
+            deleteChildren(externalCacheDir)
+        } catch (_: Throwable) {}
+    }
+
     override fun onResume() {
         super.onResume()
         window?.decorView?.post { applySavedRefreshRate() }
@@ -321,6 +336,10 @@ class MainActivity : FlutterActivity() {
                     }
                     "cleanupUpdateApk" -> {
                         cleanupCachedUpdateApk()
+                        result.success(true)
+                    }
+                    "clearAllCache" -> {
+                        clearAppCaches()
                         result.success(true)
                     }
                     "installApk" -> {

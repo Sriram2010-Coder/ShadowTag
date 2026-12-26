@@ -1,6 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config.dart';
+import 'update_service.dart';
 
 enum UpdateStoragePolicy {
   migrate('migrate', 'Keep'),
@@ -57,6 +58,11 @@ class StorageManager {
     if (currentVersion <= savedVersion) {
       return null;
     }
+
+    // Clean up all leftover cached/temp files from previous versions while keeping stats & account.
+    try {
+      await UpdateService.clearAllCachedFiles();
+    } catch (_) {}
 
     String summary;
     switch (policy) {

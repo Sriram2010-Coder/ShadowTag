@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -83,32 +81,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _clearCache() async {
-    var removed = 0;
     try {
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
-      await UpdateService.cleanupDownloadedUpdate();
-      final tempDir = Directory.systemTemp;
-      if (await tempDir.exists()) {
-        await for (final entity in tempDir.list()) {
-          final name = entity.path.split('/').last;
-          if (name.startsWith('shadowtag_') &&
-              !name.startsWith('shadowtag_ptt_') &&
-              !name.startsWith('shadowtag_rx_') &&
-              entity is File) {
-            await entity.delete();
-            removed++;
-          }
-        }
-      }
+      await UpdateService.clearAllCachedFiles();
     } catch (_) {}
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          removed > 0 ? 'Cache cleared ($removed temp files).' : 'Cache cleared.',
-        ),
-      ),
+      const SnackBar(content: Text('Cache cleared.')),
     );
   }
 

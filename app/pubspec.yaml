@@ -1,7 +1,7 @@
 name: shadowtag
 description: ShadowTag — Real-world GPS Hide & Seek with zero accounts or login screens.
 publish_to: 'none'
-version: 2.0.0+38
+version: 2.0.0+39
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
