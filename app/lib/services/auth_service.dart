@@ -27,13 +27,11 @@ class AuthResult {
   final bool ok;
   final String? error;
   final AuthAccount? account;
-  final String? recoveryCode;
 
   const AuthResult({
     required this.ok,
     this.error,
     this.account,
-    this.recoveryCode,
   });
 }
 
@@ -43,25 +41,12 @@ class AuthService {
   static const _kUserId = 'shadowtag_auth_user_id';
   static const _kNickname = 'shadowtag_nickname';
   static const _kLocalAccounts = 'shadowtag_local_accounts_v1';
-  static const _recoveryAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
   static String _randomHex(int bytesLen) {
     final r = Random.secure();
     final bytes = List<int>.generate(bytesLen, (_) => r.nextInt(256));
     return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
-
-  static String _generateRecoveryCode() {
-    final r = Random.secure();
-    final chars = List<String>.generate(
-      8,
-      (_) => _recoveryAlphabet[r.nextInt(_recoveryAlphabet.length)],
-    ).join();
-    return '${chars.substring(0, 4)}-${chars.substring(4, 8)}';
-  }
-
-  static String _normalizeCode(String raw) =>
-      raw.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
 
   static String _hashSecret(String secret, String salt) {
     return sha256.convert(utf8.encode('$salt::$secret')).toString();
@@ -88,7 +73,6 @@ class AuthService {
     required String email,
     required String nickname,
     required String password,
-    String? recoveryCode,
   }) async {
     final accounts = await _loadLocalAccounts();
     final key = email.trim().toLowerCase();
@@ -104,33 +88,9 @@ class AuthService {
       'passSalt': salt,
       'passHash': _hashSecret(password, salt),
     };
-    if (recoveryCode != null && recoveryCode.isNotEmpty) {
-      final recSalt = _randomHex(16);
-      updated['recSalt'] = recSalt;
-      updated['recHash'] = _hashSecret(_normalizeCode(recoveryCode), recSalt);
-    }
+    updated.remove('recSalt');
+    updated.remove('recHash');
     accounts[key] = updated;
-    await _saveLocalAccounts(accounts);
-  }
-
-  static Future<void> _cacheLocalRecoveryCode({
-    required String id,
-    required String email,
-    required String nickname,
-    required String recoveryCode,
-  }) async {
-    final accounts = await _loadLocalAccounts();
-    final key = email.trim().toLowerCase();
-    final existing = accounts[key] is Map<String, dynamic>
-        ? accounts[key] as Map<String, dynamic>
-        : <String, dynamic>{};
-    final recSalt = _randomHex(16);
-    existing['id'] = id;
-    existing['email'] = key;
-    existing['nickname'] = nickname;
-    existing['recSalt'] = recSalt;
-    existing['recHash'] = _hashSecret(_normalizeCode(recoveryCode), recSalt);
-    accounts[key] = existing;
     await _saveLocalAccounts(accounts);
   }
 
@@ -203,7 +163,6 @@ class AuthService {
         email: cleanEmail,
         nickname: online.account!.nickname,
         password: password,
-        recoveryCode: online.recoveryCode,
       );
       return online;
     }
@@ -220,13 +179,11 @@ class AuthService {
       );
     }
     final id = 'local_${_randomHex(8)}';
-    final recoveryCode = _generateRecoveryCode();
     await _cacheLocalCredentials(
       id: id,
       email: cleanEmail,
       nickname: cleanNick,
       password: password,
-      recoveryCode: recoveryCode,
     );
     final token = 'offline_${_randomHex(16)}';
     await _saveSession(
@@ -236,7 +193,6 @@ class AuthService {
     );
     return AuthResult(
       ok: true,
-      recoveryCode: recoveryCode,
       account: AuthAccount(
         id: id,
         email: cleanEmail,
@@ -284,75 +240,6 @@ class AuthService {
     await _saveSession(token, {'id': id, 'email': cleanEmail, 'nickname': nick}, null);
     return AuthResult(
       ok: true,
-      account: AuthAccount(id: id, email: cleanEmail, nickname: nick, token: token),
-    );
-  }
-
-  static Future<AuthResult> resetPassword({
-    required String email,
-    required String recoveryCode,
-    required String newPassword,
-  }) async {
-    final cleanEmail = email.trim().toLowerCase();
-    final normCode = _normalizeCode(recoveryCode);
-    if (normCode.length != 8) {
-      return const AuthResult(
-        ok: false,
-        error: 'Enter your 8-character recovery key (XXXX-XXXX).',
-      );
-    }
-    if (newPassword.length < 6) {
-      return const AuthResult(
-        ok: false,
-        error: 'New password must be at least 6 characters.',
-      );
-    }
-
-    final online = await _authPost('/auth/reset-password', {
-      'email': cleanEmail,
-      'recoveryCode': recoveryCode.trim(),
-      'newPassword': newPassword,
-    });
-    if (online.ok && online.account != null) {
-      await _cacheLocalCredentials(
-        id: online.account!.id,
-        email: cleanEmail,
-        nickname: online.account!.nickname,
-        password: newPassword,
-        recoveryCode: online.recoveryCode,
-      );
-      return online;
-    }
-    if (online.error != 'Network unreachable') {
-      return online;
-    }
-
-    // Offline local password reset
-    final accounts = await _loadLocalAccounts();
-    final entry = accounts[cleanEmail] as Map<String, dynamic>?;
-    if (entry == null) {
-      return const AuthResult(ok: false, error: 'Invalid email or recovery key.');
-    }
-    final expected = entry['recHash'] as String? ?? '';
-    final recSalt = entry['recSalt'] as String? ?? '';
-    if (_hashSecret(normCode, recSalt) != expected) {
-      return const AuthResult(ok: false, error: 'Invalid email or recovery key.');
-    }
-    final id = entry['id'] as String;
-    final nick = entry['nickname'] as String? ?? 'Shadow';
-    final nextCode = _generateRecoveryCode();
-    await _cacheLocalCredentials(
-      id: id,
-      email: cleanEmail,
-      nickname: nick,
-      password: newPassword,
-      recoveryCode: nextCode,
-    );
-    final token = 'offline_${_randomHex(16)}';
-    await _saveSession(token, {'id': id, 'email': cleanEmail, 'nickname': nick}, null);
-    return AuthResult(
-      ok: true,
-      recoveryCode: nextCode,
       account: AuthAccount(id: id, email: cleanEmail, nickname: nick, token: token),
     );
   }
@@ -420,7 +307,6 @@ class AuthService {
         email: cleanEmail,
         nickname: online.account!.nickname,
         password: newPassword,
-        recoveryCode: online.recoveryCode,
       );
       return online;
     }
@@ -467,18 +353,15 @@ class AuthService {
           final token = data['token'] as String;
           final user = data['user'] as Map<String, dynamic>;
           final stats = data['stats'] as Map<String, dynamic>?;
-          final recCode = data['recoveryCode'] as String?;
           await _saveSession(token, user, stats);
           await _cacheLocalCredentials(
             id: user['id'] as String,
             email: user['email'] as String,
             nickname: user['nickname'] as String? ?? session.nickname,
             password: newPassword,
-            recoveryCode: recCode,
           );
           return AuthResult(
             ok: true,
-            recoveryCode: recCode,
             account: AuthAccount(
               id: user['id'] as String,
               email: user['email'] as String,
@@ -522,60 +405,13 @@ class AuthService {
         error: 'Current password is incorrect.',
       );
     }
-    final nextCode = _generateRecoveryCode();
     await _cacheLocalCredentials(
       id: session.id,
       email: key,
       nickname: session.nickname,
       password: newPassword,
-      recoveryCode: nextCode,
     );
-    return AuthResult(ok: true, recoveryCode: nextCode, account: session);
-  }
-
-  static Future<(bool ok, String? code, String? error)>
-      regenerateRecoveryCode() async {
-    final session = await loadSession();
-    if (session == null) return (false, null, 'Not signed in.');
-    if (!session.token.startsWith('offline_')) {
-      try {
-        final res = await _sendJson(
-          'POST',
-          '/auth/recovery-code',
-          token: session.token,
-        );
-        if (res.$1 >= 200 && res.$1 < 300) {
-          final code = res.$2['recoveryCode'] as String?;
-          if (code != null && code.isNotEmpty) {
-            await _cacheLocalRecoveryCode(
-              id: session.id,
-              email: session.email,
-              nickname: session.nickname,
-              recoveryCode: code,
-            );
-            return (true, code, null);
-          }
-          return (false, null, 'Server returned an empty recovery key.');
-        }
-        return (
-          false,
-          null,
-          res.$2['error'] as String? ?? 'Could not rotate recovery key (HTTP ${res.$1}).',
-        );
-      } catch (_) {
-        return (false, null, 'Could not reach server to rotate recovery key.');
-      }
-    }
-
-    // Offline-only account local recovery key rotation.
-    final code = _generateRecoveryCode();
-    await _cacheLocalRecoveryCode(
-      id: session.id,
-      email: session.email,
-      nickname: session.nickname,
-      recoveryCode: code,
-    );
-    return (true, code, null);
+    return AuthResult(ok: true, account: session);
   }
 
   static Future<AuthResult> _authPost(
@@ -592,7 +428,6 @@ class AuthService {
         await _saveSession(token, user, stats);
         return AuthResult(
           ok: true,
-          recoveryCode: data['recoveryCode'] as String?,
           account: AuthAccount(
             id: user['id'] as String,
             email: user['email'] as String,

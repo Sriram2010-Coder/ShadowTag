@@ -1,79 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../services/auth_service.dart';
 import '../theme/shadow_theme.dart';
 
-Future<void> showRecoveryCodeDialog(
-  BuildContext context, {
-  required String code,
-  String title = 'Save your recovery key',
-}) {
-  return showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    builder: (ctx) => AlertDialog(
-      backgroundColor: ShadowTheme.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-      title: Text(
-        title,
-        style: ShadowTheme.heroFont(size: 20, letterSpacing: -0.3),
-      ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Backup key: you can also use Email OTP if you ever forget both your password and this key.',
-            style: ShadowTheme.bodyFont(size: 13),
-          ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-            decoration: BoxDecoration(
-              color: ShadowTheme.bg,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: ShadowTheme.signalRed.withValues(alpha: 0.45),
-              ),
-            ),
-            child: SelectableText(
-              code,
-              textAlign: TextAlign.center,
-              style: ShadowTheme.monoFont(
-                size: 22,
-                color: Colors.white,
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: code));
-              ScaffoldMessenger.of(ctx).showSnackBar(
-                const SnackBar(content: Text('Recovery key copied.')),
-              );
-            },
-            icon: const Icon(Icons.copy_rounded, size: 16),
-            label: const Text('Copy key'),
-          ),
-        ],
-      ),
-      actions: [
-        ElevatedButton(
-          onPressed: () => Navigator.of(ctx).pop(),
-          child: const Text('I saved it'),
-        ),
-      ],
-    ),
-  );
-}
-
 enum _AuthMode { signUp, login, reset }
-
-enum _ResetMethod { emailOtp, recoveryKey }
 
 class AuthSheet extends StatefulWidget {
   final String initialNickname;
@@ -94,12 +26,10 @@ class AuthSheet extends StatefulWidget {
 class _AuthSheetState extends State<AuthSheet> {
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
-  final _recoveryCtrl = TextEditingController();
   final _otpCtrl = TextEditingController();
   late final TextEditingController _nameCtrl;
 
   _AuthMode _mode = _AuthMode.signUp;
-  _ResetMethod _resetMethod = _ResetMethod.emailOtp;
   bool _loading = false;
   bool _sendingOtp = false;
   bool _otpSent = false;
@@ -125,7 +55,6 @@ class _AuthSheetState extends State<AuthSheet> {
     _cooldownTimer?.cancel();
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
-    _recoveryCtrl.dispose();
     _otpCtrl.dispose();
     _nameCtrl.dispose();
     super.dispose();
@@ -190,33 +119,17 @@ class _AuthSheetState extends State<AuthSheet> {
           email: _emailCtrl.text,
           password: _passwordCtrl.text,
         ),
-      _AuthMode.reset => _resetMethod == _ResetMethod.emailOtp
-          ? await AuthService.resetPasswordWithOtp(
-              email: _emailCtrl.text,
-              otp: _otpCtrl.text,
-              newPassword: _passwordCtrl.text,
-            )
-          : await AuthService.resetPassword(
-              email: _emailCtrl.text,
-              recoveryCode: _recoveryCtrl.text,
-              newPassword: _passwordCtrl.text,
-            ),
+      _AuthMode.reset => await AuthService.resetPasswordWithOtp(
+          email: _emailCtrl.text,
+          otp: _otpCtrl.text,
+          newPassword: _passwordCtrl.text,
+        ),
     };
 
     if (!mounted) return;
     setState(() => _loading = false);
 
     if (result.ok) {
-      if (result.recoveryCode != null && result.recoveryCode!.isNotEmpty) {
-        await showRecoveryCodeDialog(
-          context,
-          code: result.recoveryCode!,
-          title: _mode == _AuthMode.reset
-              ? 'Password reset · New key'
-              : 'Save your recovery key',
-        );
-      }
-      if (!mounted) return;
       Navigator.of(context).pop(true);
     } else {
       setState(() => _error = result.error ?? 'Failed. Try again.');
@@ -233,9 +146,7 @@ class _AuthSheetState extends State<AuthSheet> {
     final cta = switch (_mode) {
       _AuthMode.signUp => 'Create account',
       _AuthMode.login => 'Sign in',
-      _AuthMode.reset => _resetMethod == _ResetMethod.emailOtp
-          ? 'Verify & Update Password'
-          : 'Update password',
+      _AuthMode.reset => 'Update password',
     };
 
     return Padding(
@@ -257,9 +168,7 @@ class _AuthSheetState extends State<AuthSheet> {
             const SizedBox(height: 4),
             Text(
               _mode == _AuthMode.reset
-                  ? (_resetMethod == _ResetMethod.emailOtp
-                      ? 'Verify with a 6-digit email code to set a new password.'
-                      : 'Enter your email and 8-character recovery key.')
+                  ? 'Enter your email, verify the 6-digit code, and set a new password.'
                   : 'Save your stats & access them on any device.',
               style: ShadowTheme.bodyFont(size: 13),
             ),
@@ -298,41 +207,6 @@ class _AuthSheetState extends State<AuthSheet> {
                     ),
                   ],
                 ),
-              )
-            else
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: ShadowTheme.bg,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: ShadowTheme.border),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _ModeToggle(
-                        label: 'Email OTP',
-                        selected: _resetMethod == _ResetMethod.emailOtp,
-                        onTap: () => setState(() {
-                          _resetMethod = _ResetMethod.emailOtp;
-                          _error = null;
-                          _info = null;
-                        }),
-                      ),
-                    ),
-                    Expanded(
-                      child: _ModeToggle(
-                        label: 'Recovery key',
-                        selected: _resetMethod == _ResetMethod.recoveryKey,
-                        onTap: () => setState(() {
-                          _resetMethod = _ResetMethod.recoveryKey;
-                          _error = null;
-                          _info = null;
-                        }),
-                      ),
-                    ),
-                  ],
-                ),
               ),
             const SizedBox(height: 14),
             if (_mode == _AuthMode.signUp) ...[
@@ -357,8 +231,7 @@ class _AuthSheetState extends State<AuthSheet> {
               ),
             ),
             const SizedBox(height: 10),
-            if (_mode == _AuthMode.reset &&
-                _resetMethod == _ResetMethod.emailOtp) ...[
+            if (_mode == _AuthMode.reset) ...[
               OutlinedButton.icon(
                 onPressed: (_sendingOtp || _cooldownSec > 0) ? null : _sendOtp,
                 style: OutlinedButton.styleFrom(
@@ -395,18 +268,6 @@ class _AuthSheetState extends State<AuthSheet> {
                 ),
               ),
               const SizedBox(height: 10),
-            ] else if (_mode == _AuthMode.reset &&
-                _resetMethod == _ResetMethod.recoveryKey) ...[
-              TextField(
-                controller: _recoveryCtrl,
-                textCapitalization: TextCapitalization.characters,
-                autocorrect: false,
-                decoration: const InputDecoration(
-                  hintText: 'Recovery key (XXXX-XXXX)',
-                  prefixIcon: Icon(Icons.key_rounded),
-                ),
-              ),
-              const SizedBox(height: 10),
             ],
             TextField(
               controller: _passwordCtrl,
@@ -424,7 +285,6 @@ class _AuthSheetState extends State<AuthSheet> {
                 child: TextButton(
                   onPressed: () => setState(() {
                     _mode = _AuthMode.reset;
-                    _resetMethod = _ResetMethod.emailOtp;
                     _error = null;
                     _info = null;
                   }),

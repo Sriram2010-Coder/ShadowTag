@@ -12,7 +12,6 @@ const SESSION_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const OTP_TTL_MS: i64 = 10 * 60 * 1000;
 const OTP_COOLDOWN_MS: i64 = 60 * 1000;
 const OTP_MAX_ATTEMPTS: i64 = 5;
-const RECOVERY_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 #[derive(Debug, Deserialize)]
 struct UserRow {
@@ -38,12 +37,6 @@ struct SessionUserRow {
 struct IdRow {
     #[allow(dead_code)]
     id: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct RecoveryRow {
-    code_hash: String,
-    code_salt: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -140,23 +133,6 @@ fn generate_token() -> String {
     hex::encode(random_bytes::<32>())
 }
 
-fn generate_recovery_code() -> String {
-    let bytes = random_bytes::<8>();
-    let chars: String = bytes
-        .iter()
-        .map(|b| RECOVERY_ALPHABET[(*b as usize) % RECOVERY_ALPHABET.len()] as char)
-        .collect();
-    format!("{}-{}", &chars[..4], &chars[4..8])
-}
-
-fn normalize_recovery_code(raw: &str) -> String {
-    raw.trim()
-        .to_uppercase()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect()
-}
-
 fn generate_otp_code() -> String {
     loop {
         let val = u32::from_le_bytes(random_bytes::<4>());
@@ -204,21 +180,6 @@ fn json_resp<T: Serialize>(body: &T, status: u16) -> Result<Response> {
 
 fn err_resp(msg: &str, status: u16) -> Result<Response> {
     json_resp(&serde_json::json!({ "error": msg }), status)
-}
-
-async fn ensure_recovery_table(db: &D1Database) -> Result<()> {
-    db.prepare(
-        "CREATE TABLE IF NOT EXISTS recovery_codes (
-            user_id TEXT PRIMARY KEY,
-            code_hash TEXT NOT NULL,
-            code_salt TEXT NOT NULL,
-            updated_at INTEGER NOT NULL,
-            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-        )",
-    )
-    .run()
-    .await?;
-    Ok(())
 }
 
 async fn ensure_otp_table(db: &D1Database) -> Result<()> {
@@ -297,14 +258,6 @@ struct LoginBody {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ResetPasswordBody {
-    email: Option<String>,
-    recovery_code: Option<String>,
-    new_password: Option<String>,
-}
-
-#[derive(Deserialize)]
 struct ForgotPasswordBody {
     email: Option<String>,
 }
@@ -370,10 +323,7 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
         let now = now_ms();
         let (hash_hex, salt_hex) = hash_password(&password, None);
         let token = generate_token();
-        let recovery_code = generate_recovery_code();
-        let (rec_hash, rec_salt) = hash_password(&normalize_recovery_code(&recovery_code), None);
 
-        ensure_recovery_table(&db).await?;
         let batch_res = db
             .batch(vec![
                 db.prepare(
@@ -389,15 +339,6 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
                 ])?,
                 db.prepare("INSERT INTO user_stats (user_id, updated_at) VALUES (?, ?)")
                     .bind(&[JsValue::from_str(&user_id), JsValue::from_f64(now as f64)])?,
-                db.prepare(
-                    "INSERT INTO recovery_codes (user_id, code_hash, code_salt, updated_at) VALUES (?, ?, ?, ?)",
-                )
-                .bind(&[
-                    JsValue::from_str(&user_id),
-                    JsValue::from_str(&rec_hash),
-                    JsValue::from_str(&rec_salt),
-                    JsValue::from_f64(now as f64),
-                ])?,
                 db.prepare(
                     "INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
                 )
@@ -420,7 +361,6 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
         return Ok(Some(json_resp(
             &serde_json::json!({
                 "token": token,
-                "recoveryCode": recovery_code,
                 "user": { "id": user_id, "email": email, "nickname": nickname },
                 "stats": format_stats(None),
             }),
@@ -482,154 +422,6 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
         )?));
     }
 
-    if path == "/auth/recovery-code" && method == worker::Method::Post {
-        let db = env.d1("DB")?;
-        let Some((user, _)) = get_authenticated_user(req, &db).await? else {
-            return Ok(Some(err_resp("Unauthorized", 401)?));
-        };
-
-        ensure_recovery_table(&db).await?;
-        let recovery_code = generate_recovery_code();
-        let (rec_hash, rec_salt) = hash_password(&normalize_recovery_code(&recovery_code), None);
-        let now = now_ms();
-
-        db.prepare(
-            "INSERT INTO recovery_codes (user_id, code_hash, code_salt, updated_at)
-             VALUES (?, ?, ?, ?)
-             ON CONFLICT(user_id) DO UPDATE SET
-               code_hash = excluded.code_hash,
-               code_salt = excluded.code_salt,
-               updated_at = excluded.updated_at",
-        )
-        .bind(&[
-            JsValue::from_str(&user.id),
-            JsValue::from_str(&rec_hash),
-            JsValue::from_str(&rec_salt),
-            JsValue::from_f64(now as f64),
-        ])?
-        .run()
-        .await?;
-
-        return Ok(Some(json_resp(
-            &serde_json::json!({ "recoveryCode": recovery_code }),
-            200,
-        )?));
-    }
-
-    if path == "/auth/reset-password" && method == worker::Method::Post {
-        let Ok(body) = req.json::<ResetPasswordBody>().await else {
-            return Ok(Some(err_resp("Invalid JSON", 400)?));
-        };
-        let email = body.email.unwrap_or_default().trim().to_lowercase();
-        let normalized_code = normalize_recovery_code(&body.recovery_code.unwrap_or_default());
-        let new_password = body.new_password.unwrap_or_default();
-
-        if !is_valid_email(&email) {
-            return Ok(Some(err_resp("Enter a valid email address.", 400)?));
-        }
-        if normalized_code.len() != 8 {
-            return Ok(Some(err_resp(
-                "Enter your 8-character recovery key (XXXX-XXXX).",
-                400,
-            )?));
-        }
-        if new_password.len() < 6 || new_password.len() > 128 {
-            return Ok(Some(err_resp(
-                "New password must be between 6 and 128 characters.",
-                400,
-            )?));
-        }
-
-        let db = env.d1("DB")?;
-        ensure_recovery_table(&db).await?;
-        let user = db
-            .prepare("SELECT id, email, nickname, password_hash, password_salt FROM users WHERE email = ?")
-            .bind(&[JsValue::from_str(&email)])?
-            .first::<UserRow>(None)
-            .await?;
-
-        let Some(user) = user else {
-            return Ok(Some(err_resp("Invalid email or recovery key.", 401)?));
-        };
-
-        let rec_row = db
-            .prepare("SELECT code_hash, code_salt FROM recovery_codes WHERE user_id = ?")
-            .bind(&[JsValue::from_str(&user.id)])?
-            .first::<RecoveryRow>(None)
-            .await?;
-
-        let Some(rec_row) = rec_row else {
-            return Ok(Some(err_resp("Invalid email or recovery key.", 401)?));
-        };
-        if !verify_password(&normalized_code, &rec_row.code_hash, &rec_row.code_salt) {
-            return Ok(Some(err_resp("Invalid email or recovery key.", 401)?));
-        }
-
-        let now = now_ms();
-        let (next_hash, next_salt) = hash_password(&new_password, None);
-        let next_recovery_code = generate_recovery_code();
-        let (next_rec_hash, next_rec_salt) =
-            hash_password(&normalize_recovery_code(&next_recovery_code), None);
-        let token = generate_token();
-
-        let results = db
-            .batch(vec![
-                db.prepare(
-                    "UPDATE recovery_codes SET code_hash = ?, code_salt = ?, updated_at = ? WHERE user_id = ? AND code_hash = ?",
-                )
-                .bind(&[
-                    JsValue::from_str(&next_rec_hash),
-                    JsValue::from_str(&next_rec_salt),
-                    JsValue::from_f64(now as f64),
-                    JsValue::from_str(&user.id),
-                    JsValue::from_str(&rec_row.code_hash),
-                ])?,
-                db.prepare("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?")
-                    .bind(&[
-                        JsValue::from_str(&next_hash),
-                        JsValue::from_str(&next_salt),
-                        JsValue::from_str(&user.id),
-                    ])?,
-                db.prepare("DELETE FROM sessions WHERE user_id = ?")
-                    .bind(&[JsValue::from_str(&user.id)])?,
-                db.prepare(
-                    "INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-                )
-                .bind(&[
-                    JsValue::from_str(&token),
-                    JsValue::from_str(&user.id),
-                    JsValue::from_f64(now as f64),
-                    JsValue::from_f64((now + SESSION_TTL_MS) as f64),
-                ])?,
-            ])
-            .await?;
-
-        let changed = results
-            .first()
-            .and_then(|r| r.meta().ok().flatten())
-            .and_then(|m| m.changes)
-            .unwrap_or(0);
-        if changed == 0 {
-            return Ok(Some(err_resp("Invalid email or recovery key.", 401)?));
-        }
-
-        let stats_row = db
-            .prepare("SELECT * FROM user_stats WHERE user_id = ?")
-            .bind(&[JsValue::from_str(&user.id)])?
-            .first::<StatsRow>(None)
-            .await?;
-
-        return Ok(Some(json_resp(
-            &serde_json::json!({
-                "token": token,
-                "recoveryCode": next_recovery_code,
-                "user": { "id": user.id, "email": user.email, "nickname": user.nickname },
-                "stats": format_stats(stats_row),
-            }),
-            200,
-        )?));
-    }
-
     if path == "/auth/forgot-password" && method == worker::Method::Post {
         let Ok(body) = req.json::<ForgotPasswordBody>().await else {
             return Ok(Some(err_resp("Invalid JSON", 400)?));
@@ -640,7 +432,7 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
         }
         if !email_otp::is_email_configured(env) {
             return Ok(Some(err_resp(
-                "Email OTP is not configured on the server yet. Use your Recovery Key or set up the email sender.",
+                "Email OTP is not configured on the server yet.",
                 503,
             )?));
         }
@@ -746,7 +538,6 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
 
         let db = env.d1("DB")?;
         ensure_otp_table(&db).await?;
-        ensure_recovery_table(&db).await?;
 
         let user = db
             .prepare("SELECT id, email, nickname, password_hash, password_salt FROM users WHERE email = ?")
@@ -825,9 +616,6 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
         }
 
         let (next_hash, next_salt) = hash_password(&new_password, None);
-        let next_recovery_code = generate_recovery_code();
-        let (next_rec_hash, next_rec_salt) =
-            hash_password(&normalize_recovery_code(&next_recovery_code), None);
         let token = generate_token();
 
         let results = db
@@ -843,20 +631,6 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
                         JsValue::from_str(&next_salt),
                         JsValue::from_str(&user.id),
                     ])?,
-                db.prepare(
-                    "INSERT INTO recovery_codes (user_id, code_hash, code_salt, updated_at)
-                     VALUES (?, ?, ?, ?)
-                     ON CONFLICT(user_id) DO UPDATE SET
-                       code_hash = excluded.code_hash,
-                       code_salt = excluded.code_salt,
-                       updated_at = excluded.updated_at",
-                )
-                .bind(&[
-                    JsValue::from_str(&user.id),
-                    JsValue::from_str(&next_rec_hash),
-                    JsValue::from_str(&next_rec_salt),
-                    JsValue::from_f64(now as f64),
-                ])?,
                 db.prepare("DELETE FROM sessions WHERE user_id = ?")
                     .bind(&[JsValue::from_str(&user.id)])?,
                 db.prepare(
@@ -892,7 +666,6 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
         return Ok(Some(json_resp(
             &serde_json::json!({
                 "token": token,
-                "recoveryCode": next_recovery_code,
                 "user": { "id": user.id, "email": user.email, "nickname": user.nickname },
                 "stats": format_stats(stats_row),
             }),
@@ -923,12 +696,8 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
             return Ok(Some(err_resp("Current password is incorrect.", 401)?));
         }
 
-        ensure_recovery_table(&db).await?;
         let now = now_ms();
         let (next_hash, next_salt) = hash_password(&new_password, None);
-        let next_recovery_code = generate_recovery_code();
-        let (next_rec_hash, next_rec_salt) =
-            hash_password(&normalize_recovery_code(&next_recovery_code), None);
         let token = generate_token();
 
         db.batch(vec![
@@ -938,20 +707,6 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
                     JsValue::from_str(&next_salt),
                     JsValue::from_str(&user.id),
                 ])?,
-            db.prepare(
-                "INSERT INTO recovery_codes (user_id, code_hash, code_salt, updated_at)
-                 VALUES (?, ?, ?, ?)
-                 ON CONFLICT(user_id) DO UPDATE SET
-                   code_hash = excluded.code_hash,
-                   code_salt = excluded.code_salt,
-                   updated_at = excluded.updated_at",
-            )
-            .bind(&[
-                JsValue::from_str(&user.id),
-                JsValue::from_str(&next_rec_hash),
-                JsValue::from_str(&next_rec_salt),
-                JsValue::from_f64(now as f64),
-            ])?,
             db.prepare("DELETE FROM sessions WHERE user_id = ?")
                 .bind(&[JsValue::from_str(&user.id)])?,
             db.prepare(
@@ -975,7 +730,6 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
         return Ok(Some(json_resp(
             &serde_json::json!({
                 "token": token,
-                "recoveryCode": next_recovery_code,
                 "user": { "id": user.id, "email": user.email, "nickname": user.nickname },
                 "stats": format_stats(stats_row),
             }),
@@ -1000,11 +754,8 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
         let Some((user, _)) = get_authenticated_user(req, &db).await? else {
             return Ok(Some(err_resp("Unauthorized", 401)?));
         };
-        ensure_recovery_table(&db).await?;
         db.batch(vec![
             db.prepare("DELETE FROM sessions WHERE user_id = ?")
-                .bind(&[JsValue::from_str(&user.id)])?,
-            db.prepare("DELETE FROM recovery_codes WHERE user_id = ?")
                 .bind(&[JsValue::from_str(&user.id)])?,
             db.prepare("DELETE FROM user_stats WHERE user_id = ?")
                 .bind(&[JsValue::from_str(&user.id)])?,
@@ -1039,11 +790,8 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
             return Ok(Some(err_resp("Invalid email or password.", 401)?));
         }
 
-        ensure_recovery_table(&db).await?;
         db.batch(vec![
             db.prepare("DELETE FROM sessions WHERE user_id = ?")
-                .bind(&[JsValue::from_str(&user.id)])?,
-            db.prepare("DELETE FROM recovery_codes WHERE user_id = ?")
                 .bind(&[JsValue::from_str(&user.id)])?,
             db.prepare("DELETE FROM user_stats WHERE user_id = ?")
                 .bind(&[JsValue::from_str(&user.id)])?,

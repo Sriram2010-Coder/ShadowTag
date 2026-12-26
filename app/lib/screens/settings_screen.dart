@@ -189,7 +189,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       );
                       if (!ctx.mounted) return;
                       if (res.ok) {
-                        Navigator.of(ctx).pop('changed:${res.recoveryCode ?? ""}');
+                        Navigator.of(ctx).pop('changed');
                       } else {
                         setDialogState(() {
                           saving = false;
@@ -223,17 +223,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return;
     }
 
-    if (action.startsWith('changed:')) {
-      final newCode = action.substring('changed:'.length);
+    if (action == 'changed') {
       await _load();
-      if (!mounted) return;
-      if (newCode.isNotEmpty) {
-        await showRecoveryCodeDialog(
-          context,
-          code: newCode,
-          title: 'Password updated · New key',
-        );
-      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Password updated!')),
@@ -553,103 +544,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
+                              const SizedBox(height: 10),
+                              Row(
                                 children: [
-                                  OutlinedButton.icon(
-                                    onPressed: _openChangePasswordDialog,
-                                    style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 9,
-                                      ),
-                                      side: BorderSide(
-                                        color: ShadowTheme.borderBright,
-                                      ),
-                                    ),
-                                    icon: const Icon(
-                                      Icons.lock_reset_rounded,
-                                      size: 16,
-                                    ),
-                                    label: const Text(
-                                      'Change Password',
-                                      style: TextStyle(fontSize: 12.5),
-                                    ),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: () async {
-                                      final (ok, code, err) = await AuthService
-                                          .regenerateRecoveryCode();
-                                      if (!context.mounted) return;
-                                      if (ok && code != null) {
-                                        await showRecoveryCodeDialog(
-                                          context,
-                                          code: code,
-                                          title: 'New recovery key',
-                                        );
-                                      } else {
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                              err ??
-                                                  'Could not create recovery key.',
-                                            ),
-                                          ),
-                                        );
-                                      }
-                                    },
-                                    style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 9,
-                                      ),
-                                      side: BorderSide(
-                                        color: ShadowTheme.borderBright,
-                                      ),
-                                    ),
-                                    icon: const Icon(Icons.key_rounded, size: 16),
-                                    label: const Text(
-                                      'Recovery Key',
-                                      style: TextStyle(fontSize: 12.5),
-                                    ),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: () async {
-                                      final ok = await AuthService.syncNow();
-                                      await _load();
-                                      if (!context.mounted) return;
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            ok
-                                                ? 'Synced!'
-                                                : 'Sync failed (offline)',
-                                          ),
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: _openChangePasswordDialog,
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 10,
                                         ),
-                                      );
-                                    },
-                                    style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 9,
+                                        side: BorderSide(
+                                          color: ShadowTheme.borderBright,
+                                        ),
                                       ),
-                                      side: BorderSide(
-                                        color: ShadowTheme.borderBright,
+                                      icon: const Icon(
+                                        Icons.lock_reset_rounded,
+                                        size: 16,
                                       ),
-                                    ),
-                                    icon: const Icon(
-                                      Icons.refresh_rounded,
-                                      size: 16,
-                                    ),
-                                    label: const Text(
-                                      'Sync',
-                                      style: TextStyle(fontSize: 12.5),
+                                      label: const Text(
+                                        'Change Password',
+                                        style: TextStyle(fontSize: 12.5),
+                                      ),
                                     ),
                                   ),
+                                  const SizedBox(width: 8),
                                   OutlinedButton.icon(
                                     onPressed: () async {
                                       final confirm = await showDialog<bool>(
@@ -665,7 +585,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                           ),
                                           title: const Text('Delete account?'),
                                           content: Text(
-                                            'This permanently removes your email, cloud-synced stats, and recovery key.',
+                                            'This permanently removes your account and cloud-synced stats.',
                                             style: TextStyle(
                                               color: ShadowTheme.textSecondary,
                                               height: 1.4,
@@ -710,7 +630,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       foregroundColor: ShadowTheme.hunterAccent,
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 12,
-                                        vertical: 9,
+                                        vertical: 10,
                                       ),
                                       side: BorderSide(
                                         color: ShadowTheme.hunterAccent
@@ -722,7 +642,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       size: 16,
                                     ),
                                     label: const Text(
-                                      'Delete Account',
+                                      'Delete',
                                       style: TextStyle(fontSize: 12.5),
                                     ),
                                   ),

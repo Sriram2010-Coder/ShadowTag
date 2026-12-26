@@ -381,7 +381,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               ),
               const SizedBox(height: 12),
               Text(
-                'Save Stats & Recovery Key',
+                'Save Your Stats',
                 textAlign: TextAlign.center,
                 style: ShadowTheme.bodyFont(
                   size: 16,
@@ -391,7 +391,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               ),
               const SizedBox(height: 6),
               Text(
-                'Optional account with a backup recovery key so you never lose progress.',
+                'Optional account to sync your wins across devices.',
                 textAlign: TextAlign.center,
                 style: ShadowTheme.bodyFont(size: 13),
               ),
