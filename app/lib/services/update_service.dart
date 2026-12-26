@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../config.dart';
@@ -26,10 +27,52 @@ class AppReleaseInfo {
   });
 }
 
+class UpdateDownloadState {
+  final bool isDownloading;
+  final double progress;
+  final AppReleaseInfo? release;
+  final String? error;
+  final bool sheetVisible;
+
+  const UpdateDownloadState({
+    this.isDownloading = false,
+    this.progress = 0,
+    this.release,
+    this.error,
+    this.sheetVisible = false,
+  });
+
+  UpdateDownloadState copyWith({
+    bool? isDownloading,
+    double? progress,
+    AppReleaseInfo? release,
+    String? error,
+    bool clearError = false,
+    bool? sheetVisible,
+  }) {
+    return UpdateDownloadState(
+      isDownloading: isDownloading ?? this.isDownloading,
+      progress: progress ?? this.progress,
+      release: release ?? this.release,
+      error: clearError ? null : (error ?? this.error),
+      sheetVisible: sheetVisible ?? this.sheetVisible,
+    );
+  }
+}
+
 class UpdateService {
   static const _channel = MethodChannel('com.shadowtag.app/updater');
   static const _fitnessChannel = MethodChannel('com.shadowtag.app/fitness');
   static bool _downloading = false;
+  static final ValueNotifier<UpdateDownloadState> downloadState =
+      ValueNotifier<UpdateDownloadState>(const UpdateDownloadState());
+  static Future<bool>? _activeFuture;
+
+  static void setSheetVisible(bool visible) {
+    final cur = downloadState.value;
+    if (cur.sheetVisible == visible) return;
+    downloadState.value = cur.copyWith(sheetVisible: visible);
+  }
 
   static (List<int>, String?) _parseSemver(String raw) {
     final cleaned = raw.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first;
@@ -134,9 +177,17 @@ class UpdateService {
 
   static String? lastError;
 
-  static Future<bool> downloadAndInstall(
+  /// Starts downloading [release] in the background so closing or tapping
+  /// outside the update sheet never cancels or pauses the download.
+  static Future<bool> startBackgroundDownload(AppReleaseInfo release) {
+    if (_activeFuture != null) return _activeFuture!;
+    _activeFuture = _runBackgroundDownload(release);
+    return _activeFuture!;
+  }
+
+  static Future<bool> _runBackgroundDownload(
     AppReleaseInfo release, {
-    required void Function(double progress) onProgress,
+    void Function(double progress)? onProgress,
   }) async {
     if (_downloading) {
       lastError = 'Download already in progress.';
@@ -144,9 +195,21 @@ class UpdateService {
     }
     _downloading = true;
     lastError = null;
+    downloadState.value = downloadState.value.copyWith(
+      isDownloading: true,
+      progress: 0,
+      release: release,
+      clearError: true,
+    );
     final url = release.apkDownloadUrl;
     if (url == null || url.isEmpty || !_isAllowedDownloadUrl(url)) {
       _downloading = false;
+      _activeFuture = null;
+      downloadState.value = downloadState.value.copyWith(
+        isDownloading: false,
+        progress: 0,
+        clearError: true,
+      );
       await openReleasePage(release.htmlUrl);
       return true;
     }
@@ -189,11 +252,17 @@ class UpdateService {
       sink = file.openWrite();
 
       var received = 0;
+      var lastReported = -1.0;
       await for (final chunk in resp.timeout(const Duration(seconds: 30))) {
         sink.add(chunk);
         received += chunk.length;
         if (total > 0) {
-          onProgress((received / total).clamp(0.0, 1.0));
+          final p = (received / total).clamp(0.0, 1.0);
+          if (p - lastReported >= 0.01 || p >= 1.0) {
+            lastReported = p;
+            downloadState.value = downloadState.value.copyWith(progress: p);
+            onProgress?.call(p);
+          }
         }
       }
       await sink.flush();
@@ -236,7 +305,23 @@ class UpdateService {
       }
       client.close(force: true);
       _downloading = false;
+      _activeFuture = null;
+      downloadState.value = downloadState.value.copyWith(
+        isDownloading: false,
+        progress: succeeded ? 1.0 : 0,
+        error: succeeded ? null : lastError,
+        clearError: succeeded,
+      );
     }
+  }
+
+  static Future<bool> downloadAndInstall(
+    AppReleaseInfo release, {
+    required void Function(double progress) onProgress,
+  }) {
+    if (_activeFuture != null) return _activeFuture!;
+    _activeFuture = _runBackgroundDownload(release, onProgress: onProgress);
+    return _activeFuture!;
   }
 
   static Future<void> openReleasePage(String url) async {

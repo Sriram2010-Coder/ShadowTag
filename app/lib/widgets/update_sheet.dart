@@ -9,13 +9,18 @@ import '../theme/shadow_theme.dart';
 Future<void> showUpdateNotificationSheet(
   BuildContext context,
   AppReleaseInfo release,
-) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    builder: (_) => _UpdateNotificationSheet(release: release),
-  );
+) async {
+  UpdateService.setSheetVisible(true);
+  try {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _UpdateNotificationSheet(release: release),
+    );
+  } finally {
+    UpdateService.setSheetVisible(false);
+  }
 }
 
 class _UpdateNotificationSheet extends StatefulWidget {
@@ -31,9 +36,6 @@ class _UpdateNotificationSheet extends StatefulWidget {
 class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulseCtrl;
-  bool _downloading = false;
-  double _progress = 0;
-  String? _error;
 
   @override
   void initState() {
@@ -51,26 +53,10 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
   }
 
   Future<void> _startUpdate() async {
-    setState(() {
-      _downloading = true;
-      _progress = 0;
-      _error = null;
-    });
-    final ok = await UpdateService.downloadAndInstall(
-      widget.release,
-      onProgress: (p) {
-        if (mounted) setState(() => _progress = p);
-      },
-    );
+    final ok = await UpdateService.startBackgroundDownload(widget.release);
     if (!mounted) return;
     if (ok) {
       Navigator.of(context).pop();
-    } else {
-      setState(() {
-        _downloading = false;
-        _error = UpdateService.lastError ??
-            'Download failed. Try opening GitHub Releases.';
-      });
     }
   }
 
@@ -80,7 +66,14 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
         ? ' · ${(widget.release.apkSizeBytes! / (1024 * 1024)).toStringAsFixed(1)} MB'
         : '';
 
-    return Container(
+    return ValueListenableBuilder<UpdateDownloadState>(
+      valueListenable: UpdateService.downloadState,
+      builder: (_, dlState, __) {
+        final downloading = dlState.isDownloading;
+        final progress = dlState.progress;
+        final error = downloading ? null : dlState.error;
+
+        return Container(
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 16),
       decoration: BoxDecoration(
         color: ShadowTheme.surface,
@@ -243,12 +236,12 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                       ),
                     ),
                   ),
-                  if (_downloading) ...[
+                  if (downloading) ...[
                     const SizedBox(height: 16),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(6),
                       child: LinearProgressIndicator(
-                        value: _progress > 0 ? _progress : null,
+                        value: progress > 0 ? progress : null,
                         minHeight: 7,
                         backgroundColor: ShadowTheme.surfaceElevated,
                         valueColor: AlwaysStoppedAnimation<Color>(
@@ -258,8 +251,8 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      _progress > 0
-                          ? 'Downloading… ${(_progress * 100).round()}%'
+                      progress > 0
+                          ? 'Downloading in background… ${(progress * 100).round()}%'
                           : 'Connecting…',
                       textAlign: TextAlign.center,
                       style: ShadowTheme.monoFont(
@@ -268,10 +261,10 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                       ),
                     ),
                   ],
-                  if (_error != null) ...[
+                  if (error != null) ...[
                     const SizedBox(height: 12),
                     Text(
-                      _error!,
+                      error,
                       style: ShadowTheme.bodyFont(
                         size: 12.5,
                         color: ShadowTheme.signalRed,
@@ -283,9 +276,7 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                     children: [
                       Expanded(
                         child: OutlinedButton(
-                          onPressed: _downloading
-                              ? null
-                              : () => Navigator.of(context).pop(),
+                          onPressed: () => Navigator.of(context).pop(),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: ShadowTheme.textSecondary,
                             side: BorderSide(color: ShadowTheme.border),
@@ -294,14 +285,14 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                               borderRadius: BorderRadius.circular(16),
                             ),
                           ),
-                          child: const Text('Later'),
+                          child: Text(downloading ? 'Hide' : 'Later'),
                         ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
                         flex: 2,
                         child: ElevatedButton.icon(
-                          onPressed: _downloading ? null : _startUpdate,
+                          onPressed: downloading ? null : _startUpdate,
                           style: ElevatedButton.styleFrom(
                             backgroundColor: ShadowTheme.signalRed,
                             foregroundColor: Colors.white,
@@ -315,7 +306,7 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                             size: 18,
                           ),
                           label: Text(
-                            _downloading ? 'Updating…' : 'Update Now',
+                            downloading ? 'Updating…' : 'Update Now',
                             style: ShadowTheme.buttonFont(size: 15),
                           ),
                         ),
@@ -328,6 +319,8 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
           ],
         ),
       ),
+    );
+      },
     );
   }
 }
