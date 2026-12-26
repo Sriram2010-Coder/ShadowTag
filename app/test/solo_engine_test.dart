@@ -41,6 +41,8 @@ void main() {
       expect(UpdateService.isNewerVersion('v0.9.9', 'v1.0.0'), isFalse);
       expect(UpdateService.isNewerVersion('v2.0.0⚡', 'v2.0.0🧨'), isTrue);
       expect(UpdateService.isNewerVersion('v2.0.0🧨', 'v2.0.0🧨'), isFalse);
+      expect(UpdateService.buildSafeUserAgent('v2.0.0🧨'), 'ShadowTag/v2.0.0');
+      expect(UpdateService.buildSafeUserAgent('v3.0.0💎'), 'ShadowTag/v3.0.0');
     });
 
     test('enqueueCoalesced keeps latest location while preserving actions', () {

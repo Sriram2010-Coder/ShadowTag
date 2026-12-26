@@ -547,9 +547,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     if (release != null) {
                       await showUpdateNotificationSheet(context, release);
                     } else {
+                      final err = UpdateService.lastCheckError;
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('You are on the latest version.'),
+                        SnackBar(
+                          content: Text(
+                            err ?? 'You are on the latest version.',
+                          ),
                         ),
                       );
                     }

@@ -119,7 +119,62 @@ class UpdateService {
         host.endsWith('.githubusercontent.com');
   }
 
+  static String? lastError;
+  static String? lastCheckError;
+
+  /// Pure-ASCII HTTP User-Agent header value (RFC 9110 forbids emojis in headers,
+  /// which previously caused FormatException crashes on `v2.0.0🧨` / `v3.0.0🚀` builds).
+  static String get safeUserAgent => buildSafeUserAgent(appVersionLabel);
+
+  static String buildSafeUserAgent(String versionLabel) {
+    final ascii = versionLabel.replaceAll(RegExp(r'[^\x21-\x7E]'), '');
+    return 'ShadowTag/${ascii.isEmpty ? "app" : ascii}';
+  }
+
+  /// Extracts numeric core version (e.g. `v3.0.0💎` -> `v3.0.0`) for ASCII filenames.
+  static String _coreTag(String tag) {
+    final cleaned = tag.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first;
+    final match = RegExp(r'^([0-9]+(?:\.[0-9]+)*)').firstMatch(cleaned);
+    return match != null ? 'v${match.group(1)}' : 'v3.0.0';
+  }
+
+  static Future<AppReleaseInfo?> _checkViaGitHubRedirect() async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    try {
+      final uri = Uri.parse('https://github.com/$githubRepoSlug/releases/latest');
+      final req = await client.getUrl(uri).timeout(const Duration(seconds: 8));
+      req.followRedirects = false;
+      req.headers.set('User-Agent', safeUserAgent);
+      final resp = await req.close().timeout(const Duration(seconds: 8));
+      await resp.drain<void>();
+      final location = resp.headers.value(HttpHeaders.locationHeader);
+      if (location == null || !location.contains('/releases/tag/')) {
+        return null;
+      }
+      final encodedTag = location.split('/releases/tag/').last.split('?').first;
+      final tag = Uri.decodeComponent(encodedTag);
+      if (tag.isEmpty || !isNewerVersion(tag, appVersionLabel)) {
+        return null;
+      }
+      final apkName = 'ShadowTag-${_coreTag(tag)}.apk';
+      final apkUrl =
+          'https://github.com/$githubRepoSlug/releases/download/$encodedTag/$apkName';
+      return AppReleaseInfo(
+        tagName: tag,
+        title: 'ShadowTag $tag',
+        notes: 'New update ready to install inside ShadowTag.',
+        htmlUrl: 'https://github.com/$githubRepoSlug/releases/tag/$encodedTag',
+        apkDownloadUrl: _isAllowedDownloadUrl(apkUrl) ? apkUrl : null,
+      );
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   static Future<AppReleaseInfo?> checkForUpdate() async {
+    lastCheckError = null;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
     try {
       final uri = Uri.parse(
@@ -127,9 +182,21 @@ class UpdateService {
       );
       final req = await client.getUrl(uri).timeout(const Duration(seconds: 8));
       req.headers.set('Accept', 'application/vnd.github+json');
-      req.headers.set('User-Agent', 'ShadowTag/$appVersionLabel');
+      req.headers.set('User-Agent', safeUserAgent);
       final resp = await req.close().timeout(const Duration(seconds: 8));
-      if (resp.statusCode != 200) return null;
+      if (resp.statusCode != 200) {
+        await resp.drain<void>();
+        // Shared mobile carrier IPs can hit GitHub's 60 req/hr API rate limit.
+        // Fall back to the non-rate-limited web redirect header.
+        final fallback = await _checkViaGitHubRedirect();
+        if (fallback != null) return fallback;
+        if (resp.statusCode == 403 || resp.statusCode == 429) {
+          lastCheckError = 'Update server busy (rate limit). Try again shortly.';
+        } else {
+          lastCheckError = 'Update check failed (HTTP ${resp.statusCode}).';
+        }
+        return null;
+      }
 
       final body = await resp
           .transform(utf8.decoder)
@@ -176,14 +243,23 @@ class UpdateService {
         apkDownloadUrl: apkUrl,
         apkSizeBytes: apkSize,
       );
-    } catch (_) {
+    } on TimeoutException {
+      final fallback = await _checkViaGitHubRedirect();
+      if (fallback != null) return fallback;
+      lastCheckError = 'Update check timed out. Check your internet.';
+      return null;
+    } on SocketException {
+      lastCheckError = 'No internet connection.';
+      return null;
+    } catch (e) {
+      final fallback = await _checkViaGitHubRedirect();
+      if (fallback != null) return fallback;
+      lastCheckError = 'Could not check for updates: $e';
       return null;
     } finally {
       client.close(force: true);
     }
   }
-
-  static String? lastError;
 
   /// Starts downloading [release] in the background so closing or tapping
   /// outside the update sheet never cancels or pauses the download.
@@ -227,19 +303,8 @@ class UpdateService {
     IOSink? sink;
     File? file;
     var succeeded = false;
+    var keepFile = false;
     try {
-      final req = await client
-          .getUrl(Uri.parse(url))
-          .timeout(const Duration(seconds: 30));
-      req.followRedirects = true;
-      req.maxRedirects = 10;
-      req.headers.set('User-Agent', 'ShadowTag/$appVersionLabel');
-      final resp = await req.close().timeout(const Duration(seconds: 30));
-      if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        lastError = 'Download failed (HTTP ${resp.statusCode}).';
-        return false;
-      }
-
       String? cacheDir;
       try {
         cacheDir = await _channel.invokeMethod<String>('getCacheDir');
@@ -252,41 +317,71 @@ class UpdateService {
       if (!await updatesDir.exists()) {
         await updatesDir.create(recursive: true);
       }
-      final total = resp.contentLength > 0
-          ? resp.contentLength
-          : (release.apkSizeBytes ?? 0);
       final outPath = '${updatesDir.path}/shadowtag_update.apk';
+      final expectedPath = '${updatesDir.path}/shadowtag_update.tag';
       file = File(outPath);
-      sink = file.openWrite();
+      final tagFile = File(expectedPath);
 
-      var received = 0;
-      var lastReported = -1.0;
-      await for (final chunk in resp.timeout(const Duration(seconds: 30))) {
-        sink.add(chunk);
-        received += chunk.length;
-        if (total > 0) {
-          final p = (received / total).clamp(0.0, 1.0);
-          if (p - lastReported >= 0.01 || p >= 1.0) {
-            lastReported = p;
-            downloadState.value = downloadState.value.copyWith(progress: p);
-            onProgress?.call(p);
+      // Reuse already-downloaded APK if the user returned after enabling
+      // "Install unknown apps" permission (avoids re-downloading ~49 MB).
+      final cachedMatchesTag = await tagFile.exists() &&
+          (await tagFile.readAsString()).trim() == release.tagName;
+      final cachedSizeOk = await file.exists() &&
+          (release.apkSizeBytes == null ||
+              (await file.length()) == release.apkSizeBytes);
+
+      if (!(cachedMatchesTag && cachedSizeOk)) {
+        final req = await client
+            .getUrl(Uri.parse(url))
+            .timeout(const Duration(seconds: 30));
+        req.followRedirects = true;
+        req.maxRedirects = 10;
+        req.headers.set('User-Agent', safeUserAgent);
+        final resp = await req.close().timeout(const Duration(seconds: 30));
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+          lastError = 'Download failed (HTTP ${resp.statusCode}).';
+          return false;
+        }
+
+        final total = resp.contentLength > 0
+            ? resp.contentLength
+            : (release.apkSizeBytes ?? 0);
+        sink = file.openWrite();
+
+        var received = 0;
+        var lastReported = -1.0;
+        await for (final chunk in resp.timeout(const Duration(seconds: 30))) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (total > 0) {
+            final p = (received / total).clamp(0.0, 1.0);
+            if (p - lastReported >= 0.01 || p >= 1.0) {
+              lastReported = p;
+              downloadState.value = downloadState.value.copyWith(progress: p);
+              onProgress?.call(p);
+            }
           }
         }
-      }
-      await sink.flush();
-      await sink.close();
-      sink = null;
+        await sink.flush();
+        await sink.close();
+        sink = null;
 
-      if (total > 0 && received < total) {
-        lastError = 'Download incomplete. Please retry.';
-        return false;
+        if (total > 0 && received < total) {
+          lastError = 'Download incomplete. Please retry.';
+          return false;
+        }
+        await tagFile.writeAsString(release.tagName, flush: true);
+      } else {
+        downloadState.value = downloadState.value.copyWith(progress: 1.0);
+        onProgress?.call(1.0);
       }
 
+      keepFile = true;
       final installed = await _channel.invokeMethod<bool>('installApk', {
         'path': outPath,
       });
       if (installed != true) {
-        lastError = 'Allow "Install unknown apps" for ShadowTag and retry.';
+        lastError = 'Allow "Install unknown apps" for ShadowTag and tap Update Now again.';
       } else {
         succeeded = true;
       }
@@ -306,7 +401,7 @@ class UpdateService {
           await sink.close();
         } catch (_) {}
       }
-      if (!succeeded && file != null) {
+      if (!succeeded && !keepFile && file != null) {
         try {
           if (await file.exists()) await file.delete();
         } catch (_) {}
@@ -344,10 +439,14 @@ class UpdateService {
       await _channel.invokeMethod<bool>('cleanupUpdateApk');
     } catch (_) {}
     try {
-      for (final rel in ['updates/shadowtag_update.apk', 'shadowtag_update.apk']) {
-        final tempApk = File('${Directory.systemTemp.path}/$rel');
-        if (await tempApk.exists()) {
-          await tempApk.delete();
+      for (final rel in [
+        'updates/shadowtag_update.apk',
+        'updates/shadowtag_update.tag',
+        'shadowtag_update.apk',
+      ]) {
+        final tempFile = File('${Directory.systemTemp.path}/$rel');
+        if (await tempFile.exists()) {
+          await tempFile.delete();
         }
       }
     } catch (_) {}

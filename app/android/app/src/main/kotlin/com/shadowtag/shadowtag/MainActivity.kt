@@ -82,7 +82,11 @@ class MainActivity : FlutterActivity() {
 
     private fun cleanupCachedUpdateApk() {
         try {
-            for (rel in listOf("updates/shadowtag_update.apk", "shadowtag_update.apk")) {
+            for (rel in listOf(
+                "updates/shadowtag_update.apk",
+                "updates/shadowtag_update.tag",
+                "shadowtag_update.apk"
+            )) {
                 val cached = File(cacheDir, rel)
                 if (cached.exists()) {
                     cached.delete()
