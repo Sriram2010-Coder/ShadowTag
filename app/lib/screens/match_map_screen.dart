@@ -11,6 +11,7 @@ import '../services/game_engine.dart';
 import '../services/geo_math.dart';
 import '../services/haptics_service.dart';
 import '../services/lock_screen_service.dart';
+import '../services/rust_core.dart';
 import '../services/stats_service.dart';
 import '../services/walkie_talkie_service.dart';
 import '../theme/shadow_theme.dart';
@@ -1754,6 +1755,12 @@ class _SquadAndRadioSheetState extends State<_SquadAndRadioSheet> {
   int? _pttPointer;
 
   @override
+  void initState() {
+    super.initState();
+    WalkieTalkieService.loadSavedVoiceEffect();
+  }
+
+  @override
   void dispose() {
     widget.walkieTalkie.cancelRecording();
     _textCtrl.dispose();
@@ -1862,6 +1869,49 @@ class _SquadAndRadioSheetState extends State<_SquadAndRadioSheet> {
                       ],
                     ),
                   ),
+                  if (canTransmit) ...[
+                    const SizedBox(height: 10),
+                    ValueListenableBuilder<VoiceEffect>(
+                      valueListenable: WalkieTalkieService.voiceEffectNotifier,
+                      builder: (_, activeEffect, __) {
+                        return SizedBox(
+                          height: 34,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: VoiceEffect.values.length,
+                            separatorBuilder: (_, __) => const SizedBox(width: 6),
+                            itemBuilder: (_, idx) {
+                              final eff = VoiceEffect.values[idx];
+                              final selected = eff == activeEffect;
+                              return ChoiceChip(
+                                label: Text(
+                                  eff.label,
+                                  style: ShadowTheme.badgeFont(
+                                    size: 10.5,
+                                    letterSpacing: 0.6,
+                                    color: selected
+                                        ? ShadowTheme.onAccent
+                                        : ShadowTheme.textPrimary,
+                                  ),
+                                ),
+                                selected: selected,
+                                showCheckmark: false,
+                                selectedColor: teamColor,
+                                backgroundColor: ShadowTheme.surfaceElevated,
+                                side: BorderSide(
+                                  color: selected ? teamColor : ShadowTheme.border,
+                                ),
+                                onSelected: (_) {
+                                  HapticFeedback.selectionClick();
+                                  WalkieTalkieService.setVoiceEffect(eff);
+                                },
+                              );
+                            },
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   Expanded(
                     child: widget.controller.radioMessages.isEmpty
@@ -2024,6 +2074,12 @@ class _DevPasscodeDialog extends StatefulWidget {
 
 class _DevPasscodeDialogState extends State<_DevPasscodeDialog> {
   final TextEditingController _ctrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    WalkieTalkieService.loadSavedVoiceEffect();
+  }
 
   @override
   void dispose() {

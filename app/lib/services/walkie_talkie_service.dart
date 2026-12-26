@@ -2,10 +2,33 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:record/record.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'rust_core.dart';
 
 class WalkieTalkieService {
-  static const int _maxBase64Chars = 260000;
+  static const int _maxBase64Chars = 500000;
+  static const String _kVoiceEffectKey = 'shadowtag_voice_effect';
+  static final ValueNotifier<VoiceEffect> voiceEffectNotifier =
+      ValueNotifier<VoiceEffect>(VoiceEffect.clear);
+
+  static Future<void> loadSavedVoiceEffect() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getInt(_kVoiceEffectKey);
+      voiceEffectNotifier.value = VoiceEffect.fromId(saved);
+    } catch (_) {}
+  }
+
+  static Future<void> setVoiceEffect(VoiceEffect effect) async {
+    voiceEffectNotifier.value = effect;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_kVoiceEffectKey, effect.id);
+    } catch (_) {}
+  }
 
   final AudioRecorder _recorder = AudioRecorder();
   final AudioPlayer _player = AudioPlayer();
@@ -35,15 +58,14 @@ class WalkieTalkieService {
       }
 
       final ts = DateTime.now().millisecondsSinceEpoch;
-      path = '${Directory.systemTemp.path}/shadowtag_ptt_${ts}_${++_playCounter}.m4a';
+      path = '${Directory.systemTemp.path}/shadowtag_ptt_${ts}_${++_playCounter}.wav';
       _currentRecordPath = path;
       _recordStartMs = ts;
 
       await _recorder.start(
         const RecordConfig(
-          encoder: AudioEncoder.aacLc,
-          bitRate: 12000,
-          sampleRate: 12000,
+          encoder: AudioEncoder.wav,
+          sampleRate: 16000,
           numChannels: 1,
         ),
         path: path,
@@ -84,7 +106,11 @@ class WalkieTalkieService {
       if (!await file.exists()) return null;
       final bytes = await file.readAsBytes();
       if (bytes.isEmpty) return null;
-      final encoded = base64Encode(bytes);
+      final processed = RustCore.processVoiceWav(
+        bytes,
+        voiceEffectNotifier.value,
+      );
+      final encoded = base64Encode(processed);
       if (encoded.length > _maxBase64Chars) {
         return null;
       }
@@ -118,8 +144,14 @@ class WalkieTalkieService {
       final bytes = base64Decode(audioBase64);
       if (bytes.isEmpty || _disposed) return;
 
+      final isWav = bytes.length >= 4 &&
+          bytes[0] == 0x52 &&
+          bytes[1] == 0x49 &&
+          bytes[2] == 0x46 &&
+          bytes[3] == 0x46;
+      final ext = isWav ? 'wav' : 'm4a';
       final ts = DateTime.now().millisecondsSinceEpoch;
-      nextPath = '${Directory.systemTemp.path}/shadowtag_rx_${ts}_${++_playCounter}.m4a';
+      nextPath = '${Directory.systemTemp.path}/shadowtag_rx_${ts}_${++_playCounter}.$ext';
       await File(nextPath).writeAsBytes(bytes, flush: true);
       if (_disposed) {
         await _deleteQuietly(nextPath);

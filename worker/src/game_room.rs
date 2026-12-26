@@ -670,6 +670,19 @@ impl GameRoom {
             .is_some_and(|p| p.is_out_of_bounds_exposed);
 
         if let Some(player) = st.players.get_mut(player_id) {
+            if let Some(prev) = player.last_position {
+                let dist = haversine_distance_meters(
+                    LatLng {
+                        lat: prev.lat,
+                        lng: prev.lng,
+                    },
+                    LatLng { lat, lng },
+                );
+                let dt_sec = ((now - prev.updated_at) as f64 / 1000.0).max(0.25);
+                if dt_sec < 12.0 && dist > 40.0 && (dist / dt_sec) > 28.0 {
+                    return Ok(());
+                }
+            }
             if let Some(h) = health {
                 player.health_details = Some(HealthDetails {
                     distance_meters: clamp_num(h.distance_meters, 0.0, 1_000_000.0, 0.0),
@@ -980,7 +993,7 @@ impl GameRoom {
         let clean_text = text
             .map(|t| t.trim().chars().take(160).collect::<String>())
             .filter(|t| !t.is_empty());
-        let clean_audio = audio_base64.filter(|a| !a.is_empty() && a.len() <= 260_000);
+        let clean_audio = audio_base64.filter(|a| !a.is_empty() && a.len() <= 520_000);
         if clean_text.is_none() && clean_audio.is_none() {
             return;
         }

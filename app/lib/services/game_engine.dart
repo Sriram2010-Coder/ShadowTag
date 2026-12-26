@@ -7,6 +7,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../config.dart';
 import '../models/game_models.dart';
+import 'rust_core.dart';
 
 abstract class GameSessionController extends ChangeNotifier {
   RoomState? get state;
@@ -70,6 +71,9 @@ class WorkerGameController extends GameSessionController {
   int _reconnectAttempt = 0;
   int _lastRxMs = 0;
   int? _lastLatencyMs;
+  double? _lastSentLat;
+  double? _lastSentLng;
+  int _lastSentLocMs = 0;
   final Random _rng = Random();
 
   final List<Map<String, dynamic>> _pendingQueue = [];
@@ -436,6 +440,20 @@ class WorkerGameController extends GameSessionController {
     HealthDetails? health,
   }) async {
     if (!lat.isFinite || !lng.isFinite) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final dtSec = _lastSentLocMs > 0 ? (nowMs - _lastSentLocMs) / 1000.0 : 0.0;
+    final filtered = RustCore.filterGps(
+      prevLat: _lastSentLat,
+      prevLng: _lastSentLng,
+      dtSeconds: dtSec,
+      nextLat: lat,
+      nextLng: lng,
+    );
+    if (!filtered.accepted) return;
+    _lastSentLat = filtered.lat;
+    _lastSentLng = filtered.lng;
+    _lastSentLocMs = nowMs;
+
     final safeHealth = health == null
         ? null
         : HealthDetails(
@@ -447,8 +465,8 @@ class WorkerGameController extends GameSessionController {
           );
     _send({
       'type': 'location_update',
-      'lat': lat,
-      'lng': lng,
+      'lat': filtered.lat,
+      'lng': filtered.lng,
       if (safeHealth != null) 'health': safeHealth.toJson(),
     });
   }
