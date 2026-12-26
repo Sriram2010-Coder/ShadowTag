@@ -351,6 +351,182 @@ class AuthService {
     );
   }
 
+  static Future<(bool ok, String? error)> requestPasswordOtp({
+    required String email,
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail.contains('@')) {
+      return (false, 'Enter a valid email address.');
+    }
+    try {
+      final res = await _sendJson(
+        'POST',
+        '/auth/forgot-password',
+        body: {'email': cleanEmail},
+      );
+      if (res.$1 >= 200 && res.$1 < 300) {
+        return (true, null);
+      }
+      return (
+        false,
+        res.$2['error'] as String? ?? 'Could not send verification code.',
+      );
+    } on SocketException {
+      return (false, 'Connect to the internet to receive an email code.');
+    } on TimeoutException {
+      return (false, 'Server timed out. Please try again.');
+    } catch (_) {
+      return (false, 'Could not reach server to send code.');
+    }
+  }
+
+  static Future<AuthResult> resetPasswordWithOtp({
+    required String email,
+    required String otp,
+    required String newPassword,
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    final digits = otp.trim().replaceAll(RegExp(r'[^0-9]'), '');
+    if (!cleanEmail.contains('@')) {
+      return const AuthResult(ok: false, error: 'Enter a valid email address.');
+    }
+    if (digits.length != 6) {
+      return const AuthResult(
+        ok: false,
+        error: 'Enter the 6-digit code sent to your email.',
+      );
+    }
+    if (newPassword.length < 6) {
+      return const AuthResult(
+        ok: false,
+        error: 'New password must be at least 6 characters.',
+      );
+    }
+
+    final online = await _authPost('/auth/reset-with-otp', {
+      'email': cleanEmail,
+      'otp': digits,
+      'newPassword': newPassword,
+    });
+    if (online.ok && online.account != null) {
+      await _cacheLocalCredentials(
+        id: online.account!.id,
+        email: cleanEmail,
+        nickname: online.account!.nickname,
+        password: newPassword,
+        recoveryCode: online.recoveryCode,
+      );
+      return online;
+    }
+    if (online.error == 'Network unreachable') {
+      return const AuthResult(
+        ok: false,
+        error: 'Connect to the internet to verify your email code.',
+      );
+    }
+    return online;
+  }
+
+  static Future<AuthResult> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final session = await loadSession();
+    if (session == null) {
+      return const AuthResult(ok: false, error: 'Not signed in.');
+    }
+    if (currentPassword.isEmpty) {
+      return const AuthResult(ok: false, error: 'Enter your current password.');
+    }
+    if (newPassword.length < 6) {
+      return const AuthResult(
+        ok: false,
+        error: 'New password must be at least 6 characters.',
+      );
+    }
+
+    if (!session.token.startsWith('offline_')) {
+      try {
+        final res = await _sendJson(
+          'POST',
+          '/auth/change-password',
+          token: session.token,
+          body: {
+            'currentPassword': currentPassword,
+            'newPassword': newPassword,
+          },
+        );
+        if (res.$1 >= 200 && res.$1 < 300) {
+          final data = res.$2;
+          final token = data['token'] as String;
+          final user = data['user'] as Map<String, dynamic>;
+          final stats = data['stats'] as Map<String, dynamic>?;
+          final recCode = data['recoveryCode'] as String?;
+          await _saveSession(token, user, stats);
+          await _cacheLocalCredentials(
+            id: user['id'] as String,
+            email: user['email'] as String,
+            nickname: user['nickname'] as String? ?? session.nickname,
+            password: newPassword,
+            recoveryCode: recCode,
+          );
+          return AuthResult(
+            ok: true,
+            recoveryCode: recCode,
+            account: AuthAccount(
+              id: user['id'] as String,
+              email: user['email'] as String,
+              nickname: user['nickname'] as String? ?? session.nickname,
+              token: token,
+            ),
+          );
+        }
+        return AuthResult(
+          ok: false,
+          error: res.$2['error'] as String? ?? 'Could not update password.',
+        );
+      } on SocketException {
+        return const AuthResult(
+          ok: false,
+          error: 'Connect to the internet to update your password.',
+        );
+      } on TimeoutException {
+        return const AuthResult(
+          ok: false,
+          error: 'Server timed out. Please retry.',
+        );
+      } catch (_) {
+        return const AuthResult(
+          ok: false,
+          error: 'Unexpected response while changing password.',
+        );
+      }
+    }
+
+    final accounts = await _loadLocalAccounts();
+    final key = session.email.trim().toLowerCase();
+    final entry = accounts[key] as Map<String, dynamic>?;
+    if (entry == null) {
+      return const AuthResult(ok: false, error: 'Account not found locally.');
+    }
+    final hash = _hashSecret(currentPassword, entry['passSalt'] as String? ?? '');
+    if (hash != entry['passHash']) {
+      return const AuthResult(
+        ok: false,
+        error: 'Current password is incorrect.',
+      );
+    }
+    final nextCode = _generateRecoveryCode();
+    await _cacheLocalCredentials(
+      id: session.id,
+      email: key,
+      nickname: session.nickname,
+      password: newPassword,
+      recoveryCode: nextCode,
+    );
+    return AuthResult(ok: true, recoveryCode: nextCode, account: session);
+  }
+
   static Future<(bool ok, String? code, String? error)>
       regenerateRecoveryCode() async {
     final session = await loadSession();

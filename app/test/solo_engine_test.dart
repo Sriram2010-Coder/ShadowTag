@@ -1,8 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadowtag/config.dart';
+import 'package:shadowtag/services/auth_service.dart';
 import 'package:shadowtag/services/game_engine.dart';
 import 'package:shadowtag/services/geo_math.dart';
 import 'package:shadowtag/services/update_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('Config & Models', () {
@@ -57,6 +59,26 @@ void main() {
       expect(queue.firstWhere((m) => m['type'] == 'location_update')['lat'], 2);
       expect(queue.any((m) => m['type'] == 'use_item'), isTrue);
       expect(queue.any((m) => m['type'] == 'tag_by_code'), isTrue);
+    });
+
+    test('AuthService OTP validation and local changePassword validation',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final badOtpReq = await AuthService.requestPasswordOtp(email: 'invalid');
+      expect(badOtpReq.$1, isFalse);
+
+      final shortOtpReset = await AuthService.resetPasswordWithOtp(
+        email: 'player@gmail.com',
+        otp: '123',
+        newPassword: 'newpassword',
+      );
+      expect(shortOtpReset.ok, isFalse);
+
+      final signedOutChange = await AuthService.changePassword(
+        currentPassword: 'oldpass',
+        newPassword: 'newpassword',
+      );
+      expect(signedOutChange.ok, isFalse);
     });
   });
 }

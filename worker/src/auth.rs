@@ -1,3 +1,4 @@
+use crate::email_otp;
 use hmac::Hmac;
 use pbkdf2::pbkdf2;
 use serde::{Deserialize, Serialize};
@@ -8,6 +9,9 @@ use worker::{wasm_bindgen::JsValue, D1Database, Date, Env, Headers, Request, Res
 
 const PBKDF2_ITERATIONS: u32 = 100_000;
 const SESSION_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+const OTP_TTL_MS: i64 = 10 * 60 * 1000;
+const OTP_COOLDOWN_MS: i64 = 60 * 1000;
+const OTP_MAX_ATTEMPTS: i64 = 5;
 const RECOVERY_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 #[derive(Debug, Deserialize)]
@@ -40,6 +44,15 @@ struct IdRow {
 struct RecoveryRow {
     code_hash: String,
     code_salt: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct OtpRow {
+    otp_hash: String,
+    otp_salt: String,
+    expires_at: i64,
+    attempts: i64,
+    last_sent_at: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -144,6 +157,23 @@ fn normalize_recovery_code(raw: &str) -> String {
         .collect()
 }
 
+fn generate_otp_code() -> String {
+    loop {
+        let val = u32::from_le_bytes(random_bytes::<4>());
+        // Reject values >= 4_294_000_000 so `val % 1_000_000` is strictly uniform.
+        if val < 4_294_000_000 {
+            return format!("{:06}", val % 1_000_000);
+        }
+    }
+}
+
+fn normalize_otp(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect()
+}
+
 fn is_valid_email(email: &str) -> bool {
     if email.is_empty() || email.len() > 254 || email.chars().any(|c| c.is_whitespace()) {
         return false;
@@ -184,6 +214,22 @@ async fn ensure_recovery_table(db: &D1Database) -> Result<()> {
             code_salt TEXT NOT NULL,
             updated_at INTEGER NOT NULL,
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )",
+    )
+    .run()
+    .await?;
+    Ok(())
+}
+
+async fn ensure_otp_table(db: &D1Database) -> Result<()> {
+    db.prepare(
+        "CREATE TABLE IF NOT EXISTS password_reset_otps (
+            email TEXT PRIMARY KEY,
+            otp_hash TEXT NOT NULL,
+            otp_salt TEXT NOT NULL,
+            expires_at INTEGER NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_sent_at INTEGER NOT NULL
         )",
     )
     .run()
@@ -255,6 +301,26 @@ struct LoginBody {
 struct ResetPasswordBody {
     email: Option<String>,
     recovery_code: Option<String>,
+    new_password: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ForgotPasswordBody {
+    email: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResetWithOtpBody {
+    email: Option<String>,
+    otp: Option<String>,
+    new_password: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChangePasswordBody {
+    current_password: Option<String>,
     new_password: Option<String>,
 }
 
@@ -564,6 +630,359 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
         )?));
     }
 
+    if path == "/auth/forgot-password" && method == worker::Method::Post {
+        let Ok(body) = req.json::<ForgotPasswordBody>().await else {
+            return Ok(Some(err_resp("Invalid JSON", 400)?));
+        };
+        let email = body.email.unwrap_or_default().trim().to_lowercase();
+        if !is_valid_email(&email) {
+            return Ok(Some(err_resp("Enter a valid email address.", 400)?));
+        }
+        if !email_otp::is_email_configured(env) {
+            return Ok(Some(err_resp(
+                "Email OTP is not configured on the server yet. Use your Recovery Key or set up the email sender.",
+                503,
+            )?));
+        }
+
+        let db = env.d1("DB")?;
+        ensure_otp_table(&db).await?;
+        let user = db
+            .prepare("SELECT id, email, nickname, password_hash, password_salt FROM users WHERE email = ?")
+            .bind(&[JsValue::from_str(&email)])?
+            .first::<UserRow>(None)
+            .await?;
+
+        let Some(user) = user else {
+            return Ok(Some(err_resp("No account found with that email.", 404)?));
+        };
+
+        let now = now_ms();
+        let existing_otp = db
+            .prepare("SELECT otp_hash, otp_salt, expires_at, attempts, last_sent_at FROM password_reset_otps WHERE email = ?")
+            .bind(&[JsValue::from_str(&email)])?
+            .first::<OtpRow>(None)
+            .await?;
+
+        if let Some(prev) = existing_otp {
+            let elapsed = now - prev.last_sent_at;
+            if elapsed < OTP_COOLDOWN_MS && elapsed >= 0 {
+                let wait_sec = ((OTP_COOLDOWN_MS - elapsed) + 999) / 1000;
+                return Ok(Some(err_resp(
+                    &format!("Please wait {wait_sec}s before requesting a new code."),
+                    429,
+                )?));
+            }
+        }
+
+        let otp = generate_otp_code();
+        let (otp_hash, otp_salt) = hash_password(&format!("{email}:{otp}"), None);
+        let expires_at = now + OTP_TTL_MS;
+
+        db.prepare(
+            "INSERT INTO password_reset_otps (email, otp_hash, otp_salt, expires_at, attempts, last_sent_at)
+             VALUES (?, ?, ?, ?, 0, ?)
+             ON CONFLICT(email) DO UPDATE SET
+               otp_hash = excluded.otp_hash,
+               otp_salt = excluded.otp_salt,
+               expires_at = excluded.expires_at,
+               attempts = 0,
+               last_sent_at = excluded.last_sent_at",
+        )
+        .bind(&[
+            JsValue::from_str(&email),
+            JsValue::from_str(&otp_hash),
+            JsValue::from_str(&otp_salt),
+            JsValue::from_f64(expires_at as f64),
+            JsValue::from_f64(now as f64),
+        ])?
+        .run()
+        .await?;
+
+        if let Err(_reason) = email_otp::send_otp_email(env, &email, &user.nickname, &otp).await {
+            let _ = db
+                .prepare("DELETE FROM password_reset_otps WHERE email = ?")
+                .bind(&[JsValue::from_str(&email)])?
+                .run()
+                .await;
+            return Ok(Some(err_resp(
+                "Could not deliver the verification email right now. Try again shortly.",
+                502,
+            )?));
+        }
+
+        return Ok(Some(json_resp(
+            &serde_json::json!({
+                "ok": true,
+                "expiresInSeconds": OTP_TTL_MS / 1000,
+            }),
+            200,
+        )?));
+    }
+
+    if path == "/auth/reset-with-otp" && method == worker::Method::Post {
+        let Ok(body) = req.json::<ResetWithOtpBody>().await else {
+            return Ok(Some(err_resp("Invalid JSON", 400)?));
+        };
+        let email = body.email.unwrap_or_default().trim().to_lowercase();
+        let otp = normalize_otp(&body.otp.unwrap_or_default());
+        let new_password = body.new_password.unwrap_or_default();
+
+        if !is_valid_email(&email) {
+            return Ok(Some(err_resp("Enter a valid email address.", 400)?));
+        }
+        if otp.len() != 6 {
+            return Ok(Some(err_resp(
+                "Enter the 6-digit verification code from your email.",
+                400,
+            )?));
+        }
+        if new_password.len() < 6 || new_password.len() > 128 {
+            return Ok(Some(err_resp(
+                "New password must be between 6 and 128 characters.",
+                400,
+            )?));
+        }
+
+        let db = env.d1("DB")?;
+        ensure_otp_table(&db).await?;
+        ensure_recovery_table(&db).await?;
+
+        let user = db
+            .prepare("SELECT id, email, nickname, password_hash, password_salt FROM users WHERE email = ?")
+            .bind(&[JsValue::from_str(&email)])?
+            .first::<UserRow>(None)
+            .await?;
+
+        let Some(user) = user else {
+            return Ok(Some(err_resp("Invalid email or verification code.", 401)?));
+        };
+
+        let otp_row = db
+            .prepare("SELECT otp_hash, otp_salt, expires_at, attempts, last_sent_at FROM password_reset_otps WHERE email = ?")
+            .bind(&[JsValue::from_str(&email)])?
+            .first::<OtpRow>(None)
+            .await?;
+
+        let Some(otp_row) = otp_row else {
+            return Ok(Some(err_resp(
+                "No active verification code. Tap Send Code first.",
+                401,
+            )?));
+        };
+
+        let now = now_ms();
+        if now > otp_row.expires_at {
+            let _ = db
+                .prepare("DELETE FROM password_reset_otps WHERE email = ?")
+                .bind(&[JsValue::from_str(&email)])?
+                .run()
+                .await;
+            return Ok(Some(err_resp(
+                "Verification code expired. Request a new code.",
+                401,
+            )?));
+        }
+
+        if otp_row.attempts >= OTP_MAX_ATTEMPTS {
+            let _ = db
+                .prepare("DELETE FROM password_reset_otps WHERE email = ?")
+                .bind(&[JsValue::from_str(&email)])?
+                .run()
+                .await;
+            return Ok(Some(err_resp(
+                "Too many wrong attempts. Request a new verification code.",
+                429,
+            )?));
+        }
+
+        if !verify_password(&format!("{email}:{otp}"), &otp_row.otp_hash, &otp_row.otp_salt) {
+            let next_attempts = otp_row.attempts + 1;
+            if next_attempts >= OTP_MAX_ATTEMPTS {
+                let _ = db
+                    .prepare("DELETE FROM password_reset_otps WHERE email = ?")
+                    .bind(&[JsValue::from_str(&email)])?
+                    .run()
+                    .await;
+                return Ok(Some(err_resp(
+                    "Too many wrong attempts. Request a new verification code.",
+                    429,
+                )?));
+            }
+            let _ = db
+                .prepare("UPDATE password_reset_otps SET attempts = ? WHERE email = ?")
+                .bind(&[
+                    JsValue::from_f64(next_attempts as f64),
+                    JsValue::from_str(&email),
+                ])?
+                .run()
+                .await;
+            let left = OTP_MAX_ATTEMPTS - next_attempts;
+            return Ok(Some(err_resp(
+                &format!("Invalid verification code. {left} attempt(s) left."),
+                401,
+            )?));
+        }
+
+        let (next_hash, next_salt) = hash_password(&new_password, None);
+        let next_recovery_code = generate_recovery_code();
+        let (next_rec_hash, next_rec_salt) =
+            hash_password(&normalize_recovery_code(&next_recovery_code), None);
+        let token = generate_token();
+
+        let results = db
+            .batch(vec![
+                db.prepare("DELETE FROM password_reset_otps WHERE email = ? AND otp_hash = ?")
+                    .bind(&[
+                        JsValue::from_str(&email),
+                        JsValue::from_str(&otp_row.otp_hash),
+                    ])?,
+                db.prepare("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?")
+                    .bind(&[
+                        JsValue::from_str(&next_hash),
+                        JsValue::from_str(&next_salt),
+                        JsValue::from_str(&user.id),
+                    ])?,
+                db.prepare(
+                    "INSERT INTO recovery_codes (user_id, code_hash, code_salt, updated_at)
+                     VALUES (?, ?, ?, ?)
+                     ON CONFLICT(user_id) DO UPDATE SET
+                       code_hash = excluded.code_hash,
+                       code_salt = excluded.code_salt,
+                       updated_at = excluded.updated_at",
+                )
+                .bind(&[
+                    JsValue::from_str(&user.id),
+                    JsValue::from_str(&next_rec_hash),
+                    JsValue::from_str(&next_rec_salt),
+                    JsValue::from_f64(now as f64),
+                ])?,
+                db.prepare("DELETE FROM sessions WHERE user_id = ?")
+                    .bind(&[JsValue::from_str(&user.id)])?,
+                db.prepare(
+                    "INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                )
+                .bind(&[
+                    JsValue::from_str(&token),
+                    JsValue::from_str(&user.id),
+                    JsValue::from_f64(now as f64),
+                    JsValue::from_f64((now + SESSION_TTL_MS) as f64),
+                ])?,
+            ])
+            .await?;
+
+        let consumed = results
+            .first()
+            .and_then(|r| r.meta().ok().flatten())
+            .and_then(|m| m.changes)
+            .unwrap_or(0);
+        if consumed == 0 {
+            return Ok(Some(err_resp(
+                "Verification code already used. Request a new code.",
+                401,
+            )?));
+        }
+
+        let stats_row = db
+            .prepare("SELECT * FROM user_stats WHERE user_id = ?")
+            .bind(&[JsValue::from_str(&user.id)])?
+            .first::<StatsRow>(None)
+            .await?;
+
+        return Ok(Some(json_resp(
+            &serde_json::json!({
+                "token": token,
+                "recoveryCode": next_recovery_code,
+                "user": { "id": user.id, "email": user.email, "nickname": user.nickname },
+                "stats": format_stats(stats_row),
+            }),
+            200,
+        )?));
+    }
+
+    if path == "/auth/change-password" && method == worker::Method::Post {
+        let db = env.d1("DB")?;
+        let Some((user, _)) = get_authenticated_user(req, &db).await? else {
+            return Ok(Some(err_resp("Unauthorized", 401)?));
+        };
+        let Ok(body) = req.json::<ChangePasswordBody>().await else {
+            return Ok(Some(err_resp("Invalid JSON", 400)?));
+        };
+        let current_password = body.current_password.unwrap_or_default();
+        let new_password = body.new_password.unwrap_or_default();
+        if current_password.is_empty() || current_password.len() > 128 {
+            return Ok(Some(err_resp("Enter your current password.", 400)?));
+        }
+        if new_password.len() < 6 || new_password.len() > 128 {
+            return Ok(Some(err_resp(
+                "New password must be between 6 and 128 characters.",
+                400,
+            )?));
+        }
+        if !verify_password(&current_password, &user.password_hash, &user.password_salt) {
+            return Ok(Some(err_resp("Current password is incorrect.", 401)?));
+        }
+
+        ensure_recovery_table(&db).await?;
+        let now = now_ms();
+        let (next_hash, next_salt) = hash_password(&new_password, None);
+        let next_recovery_code = generate_recovery_code();
+        let (next_rec_hash, next_rec_salt) =
+            hash_password(&normalize_recovery_code(&next_recovery_code), None);
+        let token = generate_token();
+
+        db.batch(vec![
+            db.prepare("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?")
+                .bind(&[
+                    JsValue::from_str(&next_hash),
+                    JsValue::from_str(&next_salt),
+                    JsValue::from_str(&user.id),
+                ])?,
+            db.prepare(
+                "INSERT INTO recovery_codes (user_id, code_hash, code_salt, updated_at)
+                 VALUES (?, ?, ?, ?)
+                 ON CONFLICT(user_id) DO UPDATE SET
+                   code_hash = excluded.code_hash,
+                   code_salt = excluded.code_salt,
+                   updated_at = excluded.updated_at",
+            )
+            .bind(&[
+                JsValue::from_str(&user.id),
+                JsValue::from_str(&next_rec_hash),
+                JsValue::from_str(&next_rec_salt),
+                JsValue::from_f64(now as f64),
+            ])?,
+            db.prepare("DELETE FROM sessions WHERE user_id = ?")
+                .bind(&[JsValue::from_str(&user.id)])?,
+            db.prepare(
+                "INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            )
+            .bind(&[
+                JsValue::from_str(&token),
+                JsValue::from_str(&user.id),
+                JsValue::from_f64(now as f64),
+                JsValue::from_f64((now + SESSION_TTL_MS) as f64),
+            ])?,
+        ])
+        .await?;
+
+        let stats_row = db
+            .prepare("SELECT * FROM user_stats WHERE user_id = ?")
+            .bind(&[JsValue::from_str(&user.id)])?
+            .first::<StatsRow>(None)
+            .await?;
+
+        return Ok(Some(json_resp(
+            &serde_json::json!({
+                "token": token,
+                "recoveryCode": next_recovery_code,
+                "user": { "id": user.id, "email": user.email, "nickname": user.nickname },
+                "stats": format_stats(stats_row),
+            }),
+            200,
+        )?));
+    }
+
     if path == "/auth/logout" && method == worker::Method::Post {
         let db = env.d1("DB")?;
         if let Some((_, token)) = get_authenticated_user(req, &db).await? {
@@ -750,4 +1169,24 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
     }
 
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_and_hashes_otp() {
+        assert_eq!(normalize_otp(" 12-34 56 "), "123456");
+        let (h, s) = hash_password("player@example.com:123456", None);
+        assert!(verify_password("player@example.com:123456", &h, &s));
+        assert!(!verify_password("player@example.com:654321", &h, &s));
+    }
+
+    #[test]
+    fn validates_emails_cleanly() {
+        assert!(is_valid_email("agent@gmail.com"));
+        assert!(!is_valid_email("bad-email"));
+        assert!(!is_valid_email("a b@gmail.com"));
+    }
 }

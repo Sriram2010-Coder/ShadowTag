@@ -1,4 +1,5 @@
 mod auth;
+mod email_otp;
 mod game_room;
 mod geo;
 mod legal;
