@@ -14,7 +14,7 @@ enum AppThemeId {
   tacticalPaper('tactical_paper', 'Tactical Paper', 'Topo Bone + Safety Orange', true),
   liquidChrome('liquid_chrome', 'Liquid Chrome', 'Graphite + Frosted Cobalt', false),
   daylightSport('daylight_sport', 'Daylight Sport', 'Pure White + Hyper Cobalt', true),
-  aeroGlass('aero_glass', 'Liquid Glass', 'Specular liquid glass · Cool & fluid', false);
+  aeroGlass('aero_glass', 'Liquid Glass', 'Clear specular glass · 0% blur', false);
 
   final String wire;
   final String name;
@@ -235,11 +235,11 @@ class ShadowTheme {
     AppThemeId.aeroGlass: ShadowPalette(
       id: AppThemeId.aeroGlass,
       bg: Color(0xFF060A14),
-      surface: Color(0x381A2742),
-      surfaceElevated: Color(0x52263759),
-      glass: Color(0x70141F35),
-      border: Color(0x47FFFFFF),
-      borderBright: Color(0x75FFFFFF),
+      surface: Color(0x1E1A2742),
+      surfaceElevated: Color(0x2E263759),
+      glass: Color(0x38141F35),
+      border: Color(0x55FFFFFF),
+      borderBright: Color(0x88FFFFFF),
       accent: Color(0xFF5CE1E6),
       accentSoft: Color(0x335CE1E6),
       onAccent: Color(0xFF041218),
@@ -675,11 +675,11 @@ class GlassSurface extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            Colors.white.withValues(alpha: 0.16),
-            ShadowTheme.surface,
-            ShadowTheme.signalRed.withValues(alpha: 0.08),
+            Colors.white.withValues(alpha: 0.14),
+            Colors.white.withValues(alpha: 0.03),
+            ShadowTheme.signalRed.withValues(alpha: 0.07),
           ],
-          stops: const [0.0, 0.48, 1.0],
+          stops: const [0.0, 0.5, 1.0],
         ),
         border: Border.all(
           color: borderColor ?? ShadowTheme.border,
