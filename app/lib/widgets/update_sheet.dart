@@ -99,7 +99,7 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
             // Signal Red hero header matching ShadowTag brand cards
             Container(
               padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 color: ShadowTheme.signalRed,
               ),
               child: Stack(
@@ -251,7 +251,7 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                         value: _progress > 0 ? _progress : null,
                         minHeight: 7,
                         backgroundColor: ShadowTheme.surfaceElevated,
-                        valueColor: const AlwaysStoppedAnimation<Color>(
+                        valueColor: AlwaysStoppedAnimation<Color>(
                           ShadowTheme.signalRed,
                         ),
                       ),
@@ -288,7 +288,7 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                               : () => Navigator.of(context).pop(),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: ShadowTheme.textSecondary,
-                            side: const BorderSide(color: ShadowTheme.border),
+                            side: BorderSide(color: ShadowTheme.border),
                             padding: const EdgeInsets.symmetric(vertical: 15),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(16),

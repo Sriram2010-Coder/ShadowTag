@@ -565,7 +565,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
       builder: (context, _) {
         final state = widget.controller.state;
         if (state == null) {
-          return const Scaffold(
+          return Scaffold(
             body: Center(
               child: CircularProgressIndicator(color: ShadowTheme.signalRed),
             ),
@@ -878,7 +878,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                             state.phase == RoomPhase.headStart
                                                 ? 'Head start'
                                                 : 'Time left',
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 11.5,
                                               color: ShadowTheme.textSecondary,
                                               fontWeight: FontWeight.w600,
@@ -928,7 +928,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                             mainAxisAlignment:
                                                 MainAxisAlignment.spaceBetween,
                                             children: [
-                                              const Text(
+                                              Text(
                                                 'Next ping',
                                                 style: TextStyle(
                                                   fontSize: 11.5,
@@ -960,7 +960,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                               backgroundColor:
                                                   ShadowTheme.surfaceElevated,
                                               valueColor:
-                                                  const AlwaysStoppedAnimation<
+                                                  AlwaysStoppedAnimation<
                                                       Color>(
                                                 ShadowTheme.signalRed,
                                               ),
@@ -972,7 +972,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                                 ? '${_formatAcross(currentRadius)} · shrinks in ${_clockUntil(shrinkEndsAtMs)}'
                                                 : '${_formatAcross(currentRadius)} · Final zone',
                                             overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 10.5,
                                               color: ShadowTheme.textSecondary,
                                               fontWeight: FontWeight.w600,
@@ -985,7 +985,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                 ],
                               ),
                             ),
-                            const Divider(color: ShadowTheme.border, height: 1),
+                            Divider(color: ShadowTheme.border, height: 1),
                             Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 14,
@@ -993,7 +993,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                               ),
                               child: Row(
                                 children: [
-                                  const Text(
+                                  Text(
                                     'Runners left',
                                     style: TextStyle(
                                       fontSize: 12,
@@ -1039,7 +1039,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                               ),
                             ),
                             if (_fitnessEnabled) ...[
-                              const Divider(
+                              Divider(
                                   color: ShadowTheme.border, height: 1),
                               Padding(
                                 padding: const EdgeInsets.symmetric(
@@ -1384,7 +1384,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                     ),
                                   ),
                                 ),
-                                const Icon(
+                                Icon(
                                   Icons.chevron_right_rounded,
                                   size: 18,
                                   color: ShadowTheme.textSecondary,
@@ -1537,7 +1537,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                         color: ShadowTheme.signalRedSoft,
                                         borderRadius: BorderRadius.circular(28),
                                       ),
-                                      child: const Row(
+                                      child: Row(
                                         mainAxisAlignment:
                                             MainAxisAlignment.center,
                                         children: [
@@ -1586,14 +1586,14 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                             mainAxisAlignment:
                                                 MainAxisAlignment.center,
                                             children: [
-                                              const Icon(
+                                              Icon(
                                                 Icons.sensors_rounded,
                                                 size: 18,
                                                 color:
                                                     ShadowTheme.textSecondary,
                                               ),
                                               const SizedBox(width: 6),
-                                              const Text(
+                                              Text(
                                                 'Radio',
                                                 style: TextStyle(
                                                   color:
@@ -2037,7 +2037,7 @@ class _DevPasscodeDialogState extends State<_DevPasscodeDialog> {
       backgroundColor: ShadowTheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: const BorderSide(color: ShadowTheme.border),
+        side: BorderSide(color: ShadowTheme.border),
       ),
       title: const Text('Access'),
       content: TextField(

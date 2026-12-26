@@ -248,7 +248,7 @@ class _HowItWorksScreenState extends State<HowItWorksScreen>
                                             _index == 1
                                                 ? 'Head start'
                                                 : 'Time left',
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 11,
                                               color: ShadowTheme.textSecondary,
                                               fontWeight: FontWeight.w600,
@@ -285,7 +285,7 @@ class _HowItWorksScreenState extends State<HowItWorksScreen>
                                             mainAxisAlignment:
                                                 MainAxisAlignment.spaceBetween,
                                             children: [
-                                              const Text(
+                                              Text(
                                                 'Next ping',
                                                 style: TextStyle(
                                                   fontSize: 11,
@@ -315,14 +315,14 @@ class _HowItWorksScreenState extends State<HowItWorksScreen>
                                               backgroundColor:
                                                   ShadowTheme.surfaceElevated,
                                               valueColor:
-                                                  const AlwaysStoppedAnimation<
+                                                  AlwaysStoppedAnimation<
                                                       Color>(
                                                 ShadowTheme.signalRed,
                                               ),
                                             ),
                                           ),
                                           const SizedBox(height: 6),
-                                          const Text(
+                                          Text(
                                             'Hunters see every runner',
                                             style: TextStyle(
                                               fontSize: 10,
@@ -376,7 +376,7 @@ class _HowItWorksScreenState extends State<HowItWorksScreen>
                           const SizedBox(height: 10),
                           Text(
                             slide.body,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 14,
                               color: ShadowTheme.textSecondary,
                               height: 1.4,
@@ -399,7 +399,7 @@ class _HowItWorksScreenState extends State<HowItWorksScreen>
                                     onPressed: _restart,
                                     style: OutlinedButton.styleFrom(
                                       foregroundColor: Colors.white,
-                                      side: const BorderSide(
+                                      side: BorderSide(
                                         color: ShadowTheme.borderBright,
                                       ),
                                       padding: const EdgeInsets.symmetric(

@@ -5,212 +5,451 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-class ShadowTheme {
-  // Scram-inspired Signal Red + Warm Espresso-Black palette
-  static const Color signalRed = Color(0xFFFF2E23);
-  static const Color signalRedSoft = Color(0xFF3A1613);
-  static const Color bg = Color(0xFF0E0B0A);
-  static const Color surface = Color(0xFF1A1514);
-  static const Color surfaceElevated = Color(0xFF261F1D);
-  static const Color glass = Color(0xEB151110);
-  static const Color border = Color(0xFF2E2624);
-  static const Color borderBright = Color(0xFF423633);
+enum AppThemeId {
+  obsidianStealth('obsidian_stealth', 'Obsidian Stealth', 'Void black + Razor Crimson', false),
+  phantomAcid('phantom_acid', 'Phantom Acid', 'Carbon + Electric Volt Lime', false),
+  midnightOps('midnight_ops', 'Midnight Ops', 'Stealth Navy + Radar Cyan', false),
+  thermalAmber('thermal_amber', 'Thermal Amber', 'Charcoal + Hazard Amber', false),
+  eclipseViolet('eclipse_violet', 'Eclipse Violet', 'Deep Indigo + Plasma Violet', false),
+  tacticalPaper('tactical_paper', 'Tactical Paper', 'Topo Bone + Safety Orange', true),
+  liquidChrome('liquid_chrome', 'Liquid Chrome', 'Graphite + Frosted Cobalt', false),
+  daylightSport('daylight_sport', 'Daylight Sport', 'Pure White + Hyper Cobalt', true);
 
-  // Accents
-  static const Color runnerAccent = Color(0xFF2EE59D);
-  static const Color runnerDeep = Color(0xFF17B877);
-  static const Color hunterAccent = Color(0xFFFF453A);
-  static const Color hunterDeep = Color(0xFFD62828);
+  final String wire;
+  final String name;
+  final String tagline;
+  final bool isLight;
+
+  const AppThemeId(this.wire, this.name, this.tagline, this.isLight);
+
+  static AppThemeId fromWire(String? wire) {
+    for (final t in AppThemeId.values) {
+      if (t.wire == wire) return t;
+    }
+    return AppThemeId.obsidianStealth;
+  }
+}
+
+class ShadowPalette {
+  final AppThemeId id;
+  final Color bg;
+  final Color surface;
+  final Color surfaceElevated;
+  final Color glass;
+  final Color border;
+  final Color borderBright;
+  final Color accent;
+  final Color accentSoft;
+  final Color onAccent;
+  final Color runnerAccent;
+  final Color runnerDeep;
+  final Color hunterAccent;
+  final Color hunterDeep;
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color playCanvasBg;
+
+  const ShadowPalette({
+    required this.id,
+    required this.bg,
+    required this.surface,
+    required this.surfaceElevated,
+    required this.glass,
+    required this.border,
+    required this.borderBright,
+    required this.accent,
+    required this.accentSoft,
+    required this.onAccent,
+    required this.runnerAccent,
+    required this.runnerDeep,
+    required this.hunterAccent,
+    required this.hunterDeep,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.playCanvasBg,
+  });
+
+  bool get isLight => id.isLight;
+}
+
+class ShadowTheme {
+  static final ValueNotifier<AppThemeId> themeNotifier =
+      ValueNotifier<AppThemeId>(AppThemeId.obsidianStealth);
+
+  static const Map<AppThemeId, ShadowPalette> palettes = {
+    AppThemeId.obsidianStealth: ShadowPalette(
+      id: AppThemeId.obsidianStealth,
+      bg: Color(0xFF050506),
+      surface: Color(0xFF111012),
+      surfaceElevated: Color(0xFF1C1A1E),
+      glass: Color(0xEB0B0A0C),
+      border: Color(0xFF262328),
+      borderBright: Color(0xFF3A353D),
+      accent: Color(0xFFFF2E23),
+      accentSoft: Color(0xFF381210),
+      onAccent: Colors.white,
+      runnerAccent: Color(0xFF2EE59D),
+      runnerDeep: Color(0xFF17B877),
+      hunterAccent: Color(0xFFFF453A),
+      hunterDeep: Color(0xFFD62828),
+      textPrimary: Color(0xFFF8F5F3),
+      textSecondary: Color(0xFF98949E),
+      playCanvasBg: Color(0xFF080709),
+    ),
+    AppThemeId.phantomAcid: ShadowPalette(
+      id: AppThemeId.phantomAcid,
+      bg: Color(0xFF090A0B),
+      surface: Color(0xFF121417),
+      surfaceElevated: Color(0xFF1D2025),
+      glass: Color(0xEB0C0E10),
+      border: Color(0xFF252930),
+      borderBright: Color(0xFF3B414D),
+      accent: Color(0xFFC6FF00),
+      accentSoft: Color(0xFF273208),
+      onAccent: Color(0xFF090A0B),
+      runnerAccent: Color(0xFFC6FF00),
+      runnerDeep: Color(0xFF95C400),
+      hunterAccent: Color(0xFFFF3B5C),
+      hunterDeep: Color(0xFFD11F41),
+      textPrimary: Color(0xFFF7F9FA),
+      textSecondary: Color(0xFF9AA2AC),
+      playCanvasBg: Color(0xFF0B0D0F),
+    ),
+    AppThemeId.midnightOps: ShadowPalette(
+      id: AppThemeId.midnightOps,
+      bg: Color(0xFF060B14),
+      surface: Color(0xFF0E1726),
+      surfaceElevated: Color(0xFF17243A),
+      glass: Color(0xEB08101C),
+      border: Color(0xFF1D2D46),
+      borderBright: Color(0xFF2E476B),
+      accent: Color(0xFF00E5FF),
+      accentSoft: Color(0xFF0A2E3D),
+      onAccent: Color(0xFF040911),
+      runnerAccent: Color(0xFF00E5FF),
+      runnerDeep: Color(0xFF00A8C6),
+      hunterAccent: Color(0xFFFF2E4D),
+      hunterDeep: Color(0xFFD41735),
+      textPrimary: Color(0xFFF2F8FF),
+      textSecondary: Color(0xFF8FA6C4),
+      playCanvasBg: Color(0xFF070E1A),
+    ),
+    AppThemeId.thermalAmber: ShadowPalette(
+      id: AppThemeId.thermalAmber,
+      bg: Color(0xFF0B0A09),
+      surface: Color(0xFF161310),
+      surfaceElevated: Color(0xFF231E18),
+      glass: Color(0xEB100E0C),
+      border: Color(0xFF2F2820),
+      borderBright: Color(0xFF4A3F32),
+      accent: Color(0xFFFF9F1C),
+      accentSoft: Color(0xFF3A2609),
+      onAccent: Color(0xFF0B0A09),
+      runnerAccent: Color(0xFF38BDF8),
+      runnerDeep: Color(0xFF0284C7),
+      hunterAccent: Color(0xFFFF9F1C),
+      hunterDeep: Color(0xFFD97706),
+      textPrimary: Color(0xFFFAF6F0),
+      textSecondary: Color(0xFFA89C8E),
+      playCanvasBg: Color(0xFF0F0D0B),
+    ),
+    AppThemeId.eclipseViolet: ShadowPalette(
+      id: AppThemeId.eclipseViolet,
+      bg: Color(0xFF080612),
+      surface: Color(0xFF130E24),
+      surfaceElevated: Color(0xFF1E1738),
+      glass: Color(0xEB0D0A1B),
+      border: Color(0xFF2B224B),
+      borderBright: Color(0xFF443773),
+      accent: Color(0xFF8B5CF6),
+      accentSoft: Color(0xFF251847),
+      onAccent: Colors.white,
+      runnerAccent: Color(0xFF2EE59D),
+      runnerDeep: Color(0xFF17B877),
+      hunterAccent: Color(0xFFF43F5E),
+      hunterDeep: Color(0xFFE11D48),
+      textPrimary: Color(0xFFF7F5FF),
+      textSecondary: Color(0xFFA297C4),
+      playCanvasBg: Color(0xFF0B0818),
+    ),
+    AppThemeId.tacticalPaper: ShadowPalette(
+      id: AppThemeId.tacticalPaper,
+      bg: Color(0xFFF5F1E8),
+      surface: Color(0xFFECE6D8),
+      surfaceElevated: Color(0xFFE1D9C6),
+      glass: Color(0xEBF5F1E8),
+      border: Color(0xFFD4CBB8),
+      borderBright: Color(0xFFB5AA93),
+      accent: Color(0xFFFF4F00),
+      accentSoft: Color(0xFFFFE1D3),
+      onAccent: Colors.white,
+      runnerAccent: Color(0xFF059669),
+      runnerDeep: Color(0xFF047857),
+      hunterAccent: Color(0xFFFF4F00),
+      hunterDeep: Color(0xFFD93F00),
+      textPrimary: Color(0xFF121212),
+      textSecondary: Color(0xFF5D574B),
+      playCanvasBg: Color(0xFFF5F1E8),
+    ),
+    AppThemeId.liquidChrome: ShadowPalette(
+      id: AppThemeId.liquidChrome,
+      bg: Color(0xFF14161A),
+      surface: Color(0xFF1E2229),
+      surfaceElevated: Color(0xFF2A303A),
+      glass: Color(0xEB171A20),
+      border: Color(0xFF343B47),
+      borderBright: Color(0xFF525D6E),
+      accent: Color(0xFF2D6BFF),
+      accentSoft: Color(0xFF13254F),
+      onAccent: Colors.white,
+      runnerAccent: Color(0xFF38BDF8),
+      runnerDeep: Color(0xFF0284C7),
+      hunterAccent: Color(0xFFFF453A),
+      hunterDeep: Color(0xFFD62828),
+      textPrimary: Color(0xFFF8FAFC),
+      textSecondary: Color(0xFF94A3B8),
+      playCanvasBg: Color(0xFF16191F),
+    ),
+    AppThemeId.daylightSport: ShadowPalette(
+      id: AppThemeId.daylightSport,
+      bg: Color(0xFFFFFFFF),
+      surface: Color(0xFFF2F4F8),
+      surfaceElevated: Color(0xFFE6EAF2),
+      glass: Color(0xEBFFFFFF),
+      border: Color(0xFFDCE2ED),
+      borderBright: Color(0xFFB8C4D9),
+      accent: Color(0xFF0057FF),
+      accentSoft: Color(0xFFDCE7FF),
+      onAccent: Colors.white,
+      runnerAccent: Color(0xFF10B981),
+      runnerDeep: Color(0xFF059669),
+      hunterAccent: Color(0xFFFF3B30),
+      hunterDeep: Color(0xFFD92B21),
+      textPrimary: Color(0xFF0F172A),
+      textSecondary: Color(0xFF64748B),
+      playCanvasBg: Color(0xFFF8FAFC),
+    ),
+  };
+
+  static ShadowPalette get current =>
+      palettes[themeNotifier.value] ?? palettes[AppThemeId.obsidianStealth]!;
+
+  static bool get isLight => current.isLight;
+  static Color get signalRed => current.accent;
+  static Color get signalRedSoft => current.accentSoft;
+  static Color get onAccent => current.onAccent;
+  static Color get bg => current.bg;
+  static Color get surface => current.surface;
+  static Color get surfaceElevated => current.surfaceElevated;
+  static Color get glass => current.glass;
+  static Color get border => current.border;
+  static Color get borderBright => current.borderBright;
+  static Color get runnerAccent => current.runnerAccent;
+  static Color get runnerDeep => current.runnerDeep;
+  static Color get hunterAccent => current.hunterAccent;
+  static Color get hunterDeep => current.hunterDeep;
   static const Color fitnessLime = Color(0xFFB8FF3B);
   static const Color warningAmber = Color(0xFFFFB703);
   static const Color tacticalViolet = Color(0xFF9B5DE5);
-  static const Color textPrimary = Color(0xFFF8F5F3);
-  static const Color textSecondary = Color(0xFFA69893);
+  static Color get textPrimary => current.textPrimary;
+  static Color get textSecondary => current.textSecondary;
+  static Color get playCanvasBg => current.playCanvasBg;
 
-  // ── Distinct Multi-Font System ──
+  /// Bold brand display font (Black Ops One) — splash, brand title, mode badges.
   static TextStyle brandFont({
-    double size = 17,
-    Color color = Colors.white,
+    double size = 22,
+    Color? color,
     double letterSpacing = 1.6,
   }) =>
       GoogleFonts.blackOpsOne(
         fontSize: size,
-        color: color,
+        color: color ?? textPrimary,
         letterSpacing: letterSpacing,
       );
 
+  /// Sculptural wide hero font (Syne ExtraBold) — greetings & headlines.
   static TextStyle heroFont({
     double size = 34,
-    Color color = textPrimary,
+    Color? color,
     double height = 1.0,
-    double letterSpacing = -1.0,
+    double letterSpacing = -1.2,
   }) =>
       GoogleFonts.syne(
         fontSize: size,
         fontWeight: FontWeight.w800,
-        color: color,
+        color: color ?? textPrimary,
         height: height,
         letterSpacing: letterSpacing,
       );
 
+  /// Sharp geometric UI title font (Space Grotesk Bold) — mode cards & headers.
   static TextStyle modeTitleFont({
     double size = 20,
-    Color color = Colors.white,
+    Color? color,
+    double letterSpacing = -0.3,
   }) =>
-      GoogleFonts.bricolageGrotesque(
+      GoogleFonts.spaceGrotesk(
         fontSize: size,
-        fontWeight: FontWeight.w800,
-        color: color,
-        letterSpacing: -0.3,
-      );
-
-  static TextStyle monoFont({
-    double size = 24,
-    Color color = textPrimary,
-    FontWeight weight = FontWeight.w800,
-    double letterSpacing = 0.0,
-  }) =>
-      GoogleFonts.jetBrainsMono(
-        fontSize: size,
-        fontWeight: weight,
-        color: color,
+        fontWeight: FontWeight.w700,
+        color: color ?? Colors.white,
         letterSpacing: letterSpacing,
       );
 
-  static TextStyle buttonFont({
-    double size = 15,
-    Color color = Colors.white,
-    FontWeight weight = FontWeight.w700,
-  }) =>
-      GoogleFonts.outfit(
-        fontSize: size,
-        fontWeight: weight,
-        color: color,
-        letterSpacing: 0.2,
-      );
-
+  /// Clean modern body font (Plus Jakarta Sans) — rules, tags, actions.
   static TextStyle bodyFont({
     double size = 14,
-    Color color = textSecondary,
     FontWeight weight = FontWeight.w500,
+    Color? color,
     double height = 1.35,
   }) =>
       GoogleFonts.plusJakartaSans(
         fontSize: size,
         fontWeight: weight,
-        color: color,
+        color: color ?? textPrimary,
         height: height,
       );
 
+  /// Monospace tactical telemetry font (JetBrains Mono) — timers, room codes, km.
+  static TextStyle monoFont({
+    double size = 24,
+    Color? color,
+    double letterSpacing = 1.5,
+  }) =>
+      GoogleFonts.jetBrainsMono(
+        fontSize: size,
+        fontWeight: FontWeight.w700,
+        color: color ?? textPrimary,
+        letterSpacing: letterSpacing,
+      );
+
+  /// High-contrast tactical badge font (Chakra Petch) — labels & status chips.
   static TextStyle badgeFont({
     double size = 10,
-    Color color = Colors.white,
+    Color? color,
     double letterSpacing = 1.2,
+  }) =>
+      GoogleFonts.chakraPetch(
+        fontSize: size,
+        fontWeight: FontWeight.w700,
+        color: color ?? Colors.white,
+        letterSpacing: letterSpacing,
+      );
+
+  /// Bold tactical button font (Space Grotesk) — CTAs & action buttons.
+  static TextStyle buttonFont({
+    double size = 14,
+    Color? color,
+    double letterSpacing = 0.4,
   }) =>
       GoogleFonts.spaceGrotesk(
         fontSize: size,
         fontWeight: FontWeight.w700,
-        color: color,
+        color: color ?? Colors.white,
         letterSpacing: letterSpacing,
       );
 
-  static ThemeData dark() {
-    final baseTextTheme = ThemeData(brightness: Brightness.dark).textTheme;
-    final bodyTheme = GoogleFonts.plusJakartaSansTextTheme(baseTextTheme).apply(
-      bodyColor: textPrimary,
-      displayColor: textPrimary,
+  static ThemeData buildTheme([AppThemeId? id]) {
+    final p = palettes[id ?? themeNotifier.value] ??
+        palettes[AppThemeId.obsidianStealth]!;
+    final baseText = GoogleFonts.plusJakartaSansTextTheme(
+      p.isLight ? ThemeData.light().textTheme : ThemeData.dark().textTheme,
+    ).apply(
+      bodyColor: p.textPrimary,
+      displayColor: p.textPrimary,
     );
 
     return ThemeData(
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: bg,
+      brightness: p.isLight ? Brightness.light : Brightness.dark,
+      scaffoldBackgroundColor: p.bg,
+      colorScheme: (p.isLight
+              ? const ColorScheme.light()
+              : const ColorScheme.dark())
+          .copyWith(
+        primary: p.accent,
+        onPrimary: p.onAccent,
+        secondary: p.runnerAccent,
+        surface: p.surface,
+        onSurface: p.textPrimary,
+        error: p.hunterAccent,
+      ),
+      textTheme: baseText,
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
           TargetPlatform.android: CupertinoPageTransitionsBuilder(),
           TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
         },
       ),
-      textTheme: bodyTheme,
-      primaryTextTheme: bodyTheme,
-      colorScheme: const ColorScheme.dark(
-        surface: surface,
-        primary: signalRed,
-        secondary: warningAmber,
-        error: hunterAccent,
-        onSurface: textPrimary,
-      ),
       appBarTheme: AppBarTheme(
-        backgroundColor: Colors.transparent,
+        backgroundColor: p.bg,
         elevation: 0,
         centerTitle: true,
-        titleTextStyle: GoogleFonts.bricolageGrotesque(
-          color: textPrimary,
-          fontSize: 18,
-          fontWeight: FontWeight.w700,
-        ),
+        foregroundColor: p.textPrimary,
       ),
       cardTheme: CardThemeData(
-        color: surface,
+        color: p.surface,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: border),
-        ),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: surfaceElevated,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 15,
-        ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: border),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: border),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: signalRed, width: 1.6),
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: p.border, width: 1),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: signalRed,
-          foregroundColor: Colors.white,
-          elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          backgroundColor: p.accent,
+          foregroundColor: p.onAccent,
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
           ),
-          textStyle: GoogleFonts.outfit(
-            fontWeight: FontWeight.w700,
-            fontSize: 15,
+          textStyle: GoogleFonts.plusJakartaSans(
+            fontWeight: FontWeight.w800,
+            fontSize: 16,
             letterSpacing: 0.2,
           ),
         ),
       ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: p.surfaceElevated,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: p.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: p.border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: p.accent, width: 1.8),
+        ),
+      ),
+      useMaterial3: true,
     );
   }
+
+  /// Legacy alias kept so callers calling `ShadowTheme.dark()` keep working.
+  static ThemeData dark() => buildTheme();
 }
 
-/// Built-in dark tactical coordinate grid so maps stay playable 100% offline.
+/// Built-in dark tactical coordinate grid so maps stay readable if tiles lag.
 class OfflineMapBackdrop extends StatelessWidget {
   const OfflineMapBackdrop({super.key});
 
   @override
   Widget build(BuildContext context) {
     return CustomPaint(
-      painter: _OfflineGridPainter(),
+      painter: _OfflineGridPainter(ShadowTheme.signalRed),
       child: const SizedBox.expand(),
     );
   }
 }
 
 class _OfflineGridPainter extends CustomPainter {
+  final Color accent;
+  const _OfflineGridPainter(this.accent);
+
   @override
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(
@@ -228,7 +467,7 @@ class _OfflineGridPainter extends CustomPainter {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), fine);
     }
     final major = Paint()
-      ..color = const Color(0x22FF2E23)
+      ..color = accent.withValues(alpha: 0.14)
       ..strokeWidth = 1.1;
     const mStep = 144.0;
     for (double x = 0; x < size.width; x += mStep) {
@@ -240,7 +479,8 @@ class _OfflineGridPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _OfflineGridPainter oldDelegate) =>
+      oldDelegate.accent != accent;
 }
 
 /// Free dark OpenStreetMap OR free Esri World Imagery Satellite tiles — zero API keys.
@@ -296,7 +536,7 @@ class PingBadge extends StatelessWidget {
     final String label;
 
     if (!connected) {
-      color = ShadowTheme.signalRed;
+      color = ShadowTheme.hunterAccent;
       icon = Icons.wifi_off_rounded;
       label = 'OFFLINE';
     } else if (ms == null) {
@@ -312,7 +552,7 @@ class PingBadge extends StatelessWidget {
       icon = Icons.signal_cellular_alt_2_bar_rounded;
       label = '$ms ms';
     } else {
-      color = ShadowTheme.signalRed;
+      color = ShadowTheme.hunterAccent;
       icon = Icons.signal_cellular_alt_1_bar_rounded;
       label = '$ms ms';
     }
@@ -351,13 +591,13 @@ class PingBadge extends StatelessWidget {
 
 class TacticalPanel extends StatelessWidget {
   final Widget child;
-  final Color accentColor;
+  final Color? accentColor;
   final EdgeInsetsGeometry padding;
 
   const TacticalPanel({
     super.key,
     required this.child,
-    this.accentColor = ShadowTheme.border,
+    this.accentColor,
     this.padding = const EdgeInsets.all(16),
   });
 
@@ -367,8 +607,8 @@ class TacticalPanel extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         color: ShadowTheme.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: accentColor),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: accentColor ?? ShadowTheme.border),
       ),
       child: child,
     );

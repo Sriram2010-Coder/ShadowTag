@@ -122,9 +122,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _fitnessEnabled = true;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           backgroundColor: ShadowTheme.surfaceElevated,
-          content: Text(
+          content: const Text(
             'ENDURANCE PROTOCOL UNLOCKED',
             style: TextStyle(
               color: ShadowTheme.fitnessLime,
@@ -150,69 +150,91 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final km = (_stats.totalDistanceMeters / 1000).toStringAsFixed(2);
     final kcal = _stats.totalCalories.round();
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Settings',
-          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text(
-              'Done',
-              style: TextStyle(
-                color: ShadowTheme.signalRed,
+    return ValueListenableBuilder<AppThemeId>(
+      valueListenable: ShadowTheme.themeNotifier,
+      builder: (_, activeTheme, __) => DefaultTabController(
+        length: 2,
+        child: Scaffold(
+          appBar: AppBar(
+            title: const Text(
+              'Settings',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: Text(
+                  'Done',
+                  style: TextStyle(
+                    color: ShadowTheme.signalRed,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+            bottom: TabBar(
+              indicatorColor: ShadowTheme.signalRed,
+              indicatorWeight: 2.5,
+              labelColor: ShadowTheme.signalRed,
+              unselectedLabelColor: ShadowTheme.textSecondary,
+              labelStyle: const TextStyle(
                 fontWeight: FontWeight.w800,
+                fontSize: 13.5,
               ),
+              tabs: const [
+                Tab(text: 'General'),
+                Tab(text: 'Themes (8)'),
+              ],
             ),
           ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          const Padding(
-            padding: EdgeInsets.only(left: 4, bottom: 6),
-            child: Text(
-              'Alerts',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: ShadowTheme.textSecondary,
-              ),
-            ),
-          ),
-          TacticalPanel(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text(
-                'Vibration Alerts',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
-              value: _hapticsEnabled,
-              activeThumbColor: Colors.white,
-              activeTrackColor: ShadowTheme.signalRed,
-              onChanged: (v) async {
-                await StatsService.setHapticsEnabled(v);
-                setState(() => _hapticsEnabled = v);
-              },
-            ),
-          ),
-          const SizedBox(height: 16),
+          body: TabBarView(
+            children: [
+              ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 6),
+                    child: Text(
+                      'Alerts',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: ShadowTheme.textSecondary,
+                      ),
+                    ),
+                  ),
+                  TacticalPanel(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 4),
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Vibration Alerts',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      value: _hapticsEnabled,
+                      activeThumbColor: ShadowTheme.onAccent,
+                      activeTrackColor: ShadowTheme.signalRed,
+                      onChanged: (v) async {
+                        await StatsService.setHapticsEnabled(v);
+                        if (!mounted) return;
+                        setState(() => _hapticsEnabled = v);
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 16),
 
-          const Padding(
-            padding: EdgeInsets.only(left: 4, bottom: 6),
-            child: Text(
-              'Display & Refresh Rate',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: ShadowTheme.textSecondary,
-              ),
-            ),
-          ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 6),
+                    child: Text(
+                      'Display & Refresh Rate',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: ShadowTheme.textSecondary,
+                      ),
+                    ),
+                  ),
           TacticalPanel(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -329,7 +351,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     });
                   },
                 ),
-                const Divider(color: ShadowTheme.border),
+                Divider(color: ShadowTheme.border),
                 for (final provider in FitnessAppProvider.values) ...[
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 6),
@@ -426,7 +448,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             _installedFitnessApps[provider.id] == true
                                 ? 'Open'
                                 : 'Get',
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: ShadowTheme.signalRed,
                               fontWeight: FontWeight.w800,
                               fontSize: 12,
@@ -461,7 +483,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                 ],
-                const Divider(color: ShadowTheme.border),
+                Divider(color: ShadowTheme.border),
                 const SizedBox(height: 8),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -475,7 +497,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             color: ShadowTheme.fitnessLime,
                           ),
                         ),
-                        const Text(
+                        Text(
                           'DISTANCE',
                           style: TextStyle(
                             fontSize: 10,
@@ -493,7 +515,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             color: ShadowTheme.warningAmber,
                           ),
                         ),
-                        const Text(
+                        Text(
                           'CALORIES',
                           style: TextStyle(
                             fontSize: 10,
@@ -510,8 +532,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 16),
 
           // Storage & Update Migration Policy
-          const Padding(
-            padding: EdgeInsets.only(left: 4, bottom: 6),
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 6),
             child: Text(
               'Storage & Updates',
               style: TextStyle(
@@ -544,8 +566,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     }
                   },
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    side: const BorderSide(color: ShadowTheme.borderBright),
+                    foregroundColor: ShadowTheme.textPrimary,
+                    side: BorderSide(color: ShadowTheme.borderBright),
                     padding: const EdgeInsets.symmetric(vertical: 12),
                   ),
                   icon: const Icon(Icons.system_update_rounded, size: 18),
@@ -587,7 +609,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         },
                         style: OutlinedButton.styleFrom(
                           foregroundColor: ShadowTheme.textPrimary,
-                          side: const BorderSide(color: ShadowTheme.borderBright),
+                          side: BorderSide(color: ShadowTheme.borderBright),
                           padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
                         icon: const Icon(Icons.restart_alt_rounded, size: 18),
@@ -600,7 +622,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         onPressed: _clearCache,
                         style: OutlinedButton.styleFrom(
                           foregroundColor: ShadowTheme.textPrimary,
-                          side: const BorderSide(color: ShadowTheme.borderBright),
+                          side: BorderSide(color: ShadowTheme.borderBright),
                           padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
                         icon: const Icon(Icons.cleaning_services_rounded, size: 18),
@@ -634,6 +656,166 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ],
+      ),
+              _buildThemesTab(activeTheme),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildThemesTab(AppThemeId activeTheme) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: Text(
+            'Choose how ShadowTag looks across maps, lobbies, and play screens. Changes apply immediately.',
+            style: TextStyle(
+              fontSize: 13,
+              color: ShadowTheme.textSecondary,
+              height: 1.35,
+            ),
+          ),
+        ),
+        ...AppThemeId.values.map((id) {
+          final p = ShadowTheme.palettes[id]!;
+          final selected = id == activeTheme;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Material(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(18),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () async {
+                  if (ShadowTheme.themeNotifier.value == id) return;
+                  ShadowTheme.themeNotifier.value = id;
+                  await StatsService.setThemeId(id.wire);
+                },
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: selected ? p.accent : p.borderBright,
+                      width: selected ? 2 : 1,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      // Mini palette swatch preview
+                      Container(
+                        width: 58,
+                        height: 58,
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: p.playCanvasBg,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: p.border),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                _swatchDot(p.bg),
+                                _swatchDot(p.surface),
+                              ],
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                _swatchDot(p.accent),
+                                _swatchDot(p.runnerAccent),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    id.name,
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                      color: p.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: p.accent.withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    p.isLight ? 'LIGHT' : 'DARK',
+                                    style: ShadowTheme.badgeFont(
+                                      size: 9,
+                                      letterSpacing: 0.8,
+                                      color: p.accent,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              id.tagline,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: p.textSecondary,
+                                height: 1.3,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Icon(
+                        selected
+                            ? Icons.check_circle_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                        color: selected ? p.accent : p.textSecondary,
+                        size: 24,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _swatchDot(Color color) {
+    return Container(
+      width: 19,
+      height: 19,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.22),
+          width: 0.8,
+        ),
       ),
     );
   }

@@ -64,13 +64,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       builder: (ctx, child) {
         return Theme(
           data: Theme.of(ctx).copyWith(
-            colorScheme: const ColorScheme.dark(
+            colorScheme: (ShadowTheme.isLight
+                    ? const ColorScheme.light()
+                    : const ColorScheme.dark())
+                .copyWith(
               primary: ShadowTheme.signalRed,
-              onPrimary: Colors.white,
+              onPrimary: ShadowTheme.onAccent,
               surface: ShadowTheme.surface,
               onSurface: ShadowTheme.textPrimary,
             ),
-            dialogTheme: const DialogThemeData(
+            dialogTheme: DialogThemeData(
               backgroundColor: ShadowTheme.surface,
             ),
           ),
@@ -167,7 +170,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         value: _step == 0 ? 0.5 : 1.0,
                         minHeight: 5,
                         backgroundColor: ShadowTheme.surfaceElevated,
-                        valueColor: const AlwaysStoppedAnimation<Color>(
+                        valueColor: AlwaysStoppedAnimation<Color>(
                           ShadowTheme.signalRed,
                         ),
                       ),
@@ -273,7 +276,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       color: ShadowTheme.signalRedSoft,
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.calendar_month_rounded,
                       color: ShadowTheme.signalRed,
                     ),
@@ -320,7 +323,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       ),
                     )
                   else
-                    const Icon(
+                    Icon(
                       Icons.chevron_right_rounded,
                       color: ShadowTheme.textSecondary,
                     ),
@@ -332,7 +335,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             const SizedBox(height: 14),
             Text(
               _error!,
-              style: const TextStyle(
+              style: TextStyle(
                 color: ShadowTheme.hunterAccent,
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
@@ -371,7 +374,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Icon(
+              Icon(
                 Icons.shield_outlined,
                 color: ShadowTheme.signalRed,
                 size: 36,
@@ -405,7 +408,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           onPressed: _finishToHome,
           style: OutlinedButton.styleFrom(
             padding: const EdgeInsets.symmetric(vertical: 16),
-            side: const BorderSide(color: ShadowTheme.borderBright),
+            side: BorderSide(color: ShadowTheme.borderBright),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
             ),

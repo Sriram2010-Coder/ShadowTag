@@ -295,7 +295,7 @@ class _AuthSheetState extends State<AuthSheet> {
               const SizedBox(height: 6),
               Text(
                 _error!,
-                style: const TextStyle(
+                style: TextStyle(
                   color: ShadowTheme.hunterAccent,
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,

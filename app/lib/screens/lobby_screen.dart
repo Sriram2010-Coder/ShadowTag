@@ -213,17 +213,17 @@ class _LobbyScreenState extends State<LobbyScreen> {
               ),
               subtitle: Text('Drops a fake ping at your spot to trick Hunters.'),
             ),
-            const ListTile(
+            ListTile(
               contentPadding: EdgeInsets.zero,
               leading: Icon(
                 Icons.radar_rounded,
                 color: ShadowTheme.signalRed,
               ),
-              title: Text(
+              title: const Text(
                 'Pulse Scan (Hunter)',
                 style: TextStyle(fontWeight: FontWeight.w800),
               ),
-              subtitle: Text('Forces an instant ping of all Runners right now.'),
+              subtitle: const Text('Forces an instant ping of all Runners right now.'),
             ),
           ],
         ),
@@ -284,10 +284,10 @@ class _LobbyScreenState extends State<LobbyScreen> {
                 ),
                 subtitle: Text(
                   mode.tagline,
-                  style: const TextStyle(color: ShadowTheme.textSecondary),
+                  style: TextStyle(color: ShadowTheme.textSecondary),
                 ),
                 trailing: mode == cfg.mode
-                    ? const Icon(
+                    ? Icon(
                         Icons.check_circle_rounded,
                         color: ShadowTheme.signalRed,
                       )
@@ -352,7 +352,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                                 ? 'Please check the code and try again.'
                                 : 'Connect to mobile data or Wi-Fi to join this match.',
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: ShadowTheme.textSecondary,
                               fontSize: 13,
                             ),
@@ -361,7 +361,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                           Text(
                             widget.controller.errorMessage!,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: ShadowTheme.hunterAccent,
                               fontSize: 12,
                             ),
@@ -375,7 +375,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                         ],
                       ),
                     )
-                  : const CircularProgressIndicator(
+                  : CircularProgressIndicator(
                       color: ShadowTheme.signalRed,
                     ),
             ),
@@ -390,11 +390,11 @@ class _LobbyScreenState extends State<LobbyScreen> {
             leadingWidth: 108,
             leading: TextButton.icon(
               onPressed: () => Navigator.of(context).pop(),
-              icon: const Icon(
+              icon: Icon(
                 Icons.chevron_left_rounded,
                 color: ShadowTheme.signalRed,
               ),
-              label: const Text(
+              label: Text(
                 'Back',
                 softWrap: false,
                 overflow: TextOverflow.visible,
@@ -456,8 +456,8 @@ class _LobbyScreenState extends State<LobbyScreen> {
                         );
                       },
                     )
-                  : const Padding(
-                      padding: EdgeInsets.all(12),
+                  : Padding(
+                      padding: const EdgeInsets.all(12),
                       child: Text(
                         'Waiting for host...',
                         textAlign: TextAlign.center,
@@ -478,7 +478,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
+                        Text(
                           'Game code',
                           style: TextStyle(
                             color: ShadowTheme.textSecondary,
@@ -497,7 +497,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                               ),
                             );
                           },
-                          child: const Text(
+                          child: Text(
                             'Copy',
                             style: TextStyle(
                               color: ShadowTheme.signalRed,
@@ -529,7 +529,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                           ),
                           child: Text(
                             isHost ? 'Hosting' : 'Joined',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
                               color: ShadowTheme.signalRed,
@@ -571,7 +571,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
+                          Text(
                             'GAME MODE',
                             style: TextStyle(
                               fontSize: 10,
@@ -593,7 +593,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                             (widget.lockRandomMode || cfg.isRandomMode)
                                 ? 'Revealed when the game starts.'
                                 : cfg.mode.tagline,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12.5,
                               color: ShadowTheme.textSecondary,
                             ),
@@ -604,7 +604,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                     if (isHost && !(widget.lockRandomMode || cfg.isRandomMode))
                       TextButton(
                         onPressed: () => _pickModeSheet(cfg),
-                        child: const Text(
+                        child: Text(
                           'Change',
                           style: TextStyle(
                             color: ShadowTheme.signalRed,
@@ -676,7 +676,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                               )
                           : null,
                     ),
-                    const Divider(color: ShadowTheme.border, height: 1),
+                    Divider(color: ShadowTheme.border, height: 1),
                     _RuleStepperRow(
                       label: 'Head start',
                       value: _formatDurationLabel(cfg.headStartSeconds),
@@ -695,7 +695,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                               )
                           : null,
                     ),
-                    const Divider(color: ShadowTheme.border, height: 1),
+                    Divider(color: ShadowTheme.border, height: 1),
                     _RuleStepperRow(
                       label: 'Pings',
                       value: 'Every ${_formatDurationLabel(cfg.pingIntervalSeconds)}',
@@ -734,7 +734,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                       ),
                     ),
                     IconButton(
-                      icon: const Icon(
+                      icon: Icon(
                         Icons.help_outline_rounded,
                         size: 20,
                         color: ShadowTheme.textSecondary,
@@ -788,7 +788,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
+                            Text(
                               'PLAY ZONE',
                               style: TextStyle(
                                 fontSize: 10,
@@ -810,7 +810,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                               _autoShrinkSummary(cfg),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
                                 color: ShadowTheme.textSecondary,
                               ),
@@ -823,12 +823,12 @@ class _LobbyScreenState extends State<LobbyScreen> {
                         children: [
                           Text(
                             isHost ? 'Edit' : 'View',
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: ShadowTheme.signalRed,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
-                          const Icon(
+                          Icon(
                             Icons.chevron_right_rounded,
                             color: ShadowTheme.signalRed,
                             size: 20,
@@ -857,7 +857,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                       final r = total - h;
                       return '$total ready · $h ${h == 1 ? "Hunter" : "Hunters"} · $r ${r == 1 ? "Runner" : "Runners"}';
                     }(),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12.5,
                       color: ShadowTheme.textSecondary,
                     ),
@@ -872,7 +872,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                   children: [
                     for (var i = 0; i < state.players.length; i++) ...[
                       if (i > 0)
-                        const Divider(color: ShadowTheme.border, height: 1),
+                        Divider(color: ShadowTheme.border, height: 1),
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: CircleAvatar(
@@ -909,7 +909,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                             borderRadius: BorderRadius.circular(20),
                             border: Border.all(color: ShadowTheme.border),
                           ),
-                          child: const Text(
+                          child: Text(
                             'Ready',
                             style: TextStyle(
                               fontSize: 12,
@@ -956,7 +956,7 @@ class _RuleStepperRow extends StatelessWidget {
             children: [
               Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12.5,
                   color: ShadowTheme.textSecondary,
                 ),

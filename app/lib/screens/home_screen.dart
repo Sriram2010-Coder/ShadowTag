@@ -140,7 +140,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           'You are offline',
           style: TextStyle(fontWeight: FontWeight.w900),
         ),
-        content: const Text(
+        content: Text(
           'ShadowTag requires an active internet connection to host or join multiplayer matches. Please turn on mobile data or connect to Wi-Fi.',
           textAlign: TextAlign.center,
           style: TextStyle(color: ShadowTheme.textSecondary, height: 1.4),
@@ -372,80 +372,96 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final isPlay = _tab == 0;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutCubic,
-      color: isPlay ? ShadowTheme.signalRed : ShadowTheme.bg,
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        body: Stack(
-          children: [
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 240),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              transitionBuilder: (child, anim) => FadeTransition(
-                opacity: anim,
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: const Offset(0, 0.02),
-                    end: Offset.zero,
-                  ).animate(anim),
-                  child: child,
-                ),
-              ),
-              child: KeyedSubtree(
-                key: ValueKey(_tab),
-                child: _tab == 0 ? _buildPlayTab() : _buildYouTab(),
-              ),
-            ),
-
-          // Minimal 2-Tab Floating Bottom Pill Dock (Play | You)
-          Positioned(
-            left: 56,
-            right: 56,
-            bottom: 14,
-            child: SafeArea(
-              child: Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: const Color(0xF014100F),
-                  borderRadius: BorderRadius.circular(36),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.08),
+    return ValueListenableBuilder<AppThemeId>(
+      valueListenable: ShadowTheme.themeNotifier,
+      builder: (_, __, ___) {
+        final isPlay = _tab == 0;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+          color: isPlay ? ShadowTheme.playCanvasBg : ShadowTheme.bg,
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            body: Stack(
+              children: [
+                if (isPlay)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: CustomPaint(
+                        painter: _PlayThemeBackdropPainter(
+                          accent: ShadowTheme.signalRed,
+                          isLight: ShadowTheme.isLight,
+                        ),
+                      ),
+                    ),
                   ),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x88000000),
-                      blurRadius: 24,
-                      offset: Offset(0, 10),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 240),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, anim) => FadeTransition(
+                    opacity: anim,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.02),
+                        end: Offset.zero,
+                      ).animate(anim),
+                      child: child,
                     ),
-                  ],
+                  ),
+                  child: KeyedSubtree(
+                    key: ValueKey(_tab),
+                    child: _tab == 0 ? _buildPlayTab() : _buildYouTab(),
+                  ),
                 ),
-                child: Row(
-                  children: [
-                    _DockItem(
-                      icon: Icons.map_outlined,
-                      label: 'Play',
-                      selected: _tab == 0,
-                      onTap: () => setState(() => _tab = 0),
+
+                // Minimal 2-Tab Floating Bottom Pill Dock (Play | You)
+                Positioned(
+                  left: 56,
+                  right: 56,
+                  bottom: 14,
+                  child: SafeArea(
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: ShadowTheme.glass,
+                        borderRadius: BorderRadius.circular(36),
+                        border: Border.all(color: ShadowTheme.borderBright),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(
+                              alpha: ShadowTheme.isLight ? 0.14 : 0.55,
+                            ),
+                            blurRadius: 24,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        children: [
+                          _DockItem(
+                            icon: Icons.map_outlined,
+                            label: 'Play',
+                            selected: _tab == 0,
+                            onTap: () => setState(() => _tab = 0),
+                          ),
+                          _DockItem(
+                            icon: Icons.person_outline_rounded,
+                            label: 'You',
+                            initial: _effectiveNickname[0].toUpperCase(),
+                            selected: _tab == 1,
+                            onTap: () => setState(() => _tab = 1),
+                          ),
+                        ],
+                      ),
                     ),
-                    _DockItem(
-                      icon: Icons.person_outline_rounded,
-                      label: 'You',
-                      initial: _effectiveNickname[0].toUpperCase(),
-                      selected: _tab == 1,
-                      onTap: () => setState(() => _tab = 1),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
-          ],
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -506,7 +522,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             'Hi,\n$_effectiveNickname.',
             style: ShadowTheme.heroFont(
               size: 46,
-              color: Colors.white,
+              color: ShadowTheme.textPrimary,
               height: 0.96,
               letterSpacing: -1.6,
             ),
@@ -517,7 +533,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             style: ShadowTheme.bodyFont(
               size: 16,
               weight: FontWeight.w600,
-              color: Colors.white.withValues(alpha: 0.92),
+              color: ShadowTheme.textSecondary,
               height: 1.3,
             ),
           ),
@@ -591,15 +607,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             const SizedBox(height: 12),
           ],
 
-          // Primary White Host button (multiplayer only)
+          // Primary Themed Host button (multiplayer only)
           ElevatedButton(
             onPressed: () => _hostGame(),
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFF6F4F2),
-              foregroundColor: const Color(0xFF141110),
+              backgroundColor: ShadowTheme.signalRed,
+              foregroundColor: ShadowTheme.onAccent,
               padding: const EdgeInsets.symmetric(vertical: 17),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(14),
               ),
             ),
             child: const Text(
@@ -608,14 +624,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ),
           const SizedBox(height: 10),
-          ElevatedButton(
+          OutlinedButton(
             onPressed: _showJoinSheet,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.white.withValues(alpha: 0.22),
-              foregroundColor: Colors.white,
+            style: OutlinedButton.styleFrom(
+              backgroundColor: ShadowTheme.surface,
+              foregroundColor: ShadowTheme.textPrimary,
+              side: BorderSide(color: ShadowTheme.borderBright),
               padding: const EdgeInsets.symmetric(vertical: 17),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(14),
               ),
             ),
             child: const Text(
@@ -629,7 +646,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             'Game modes',
             style: ShadowTheme.heroFont(
               size: 22,
-              color: Colors.white,
+              color: ShadowTheme.textPrimary,
               letterSpacing: -0.5,
             ),
           ),
@@ -735,7 +752,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             child: _account == null
                 ? Row(
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.sync_rounded,
                         color: ShadowTheme.signalRed,
                       ),
@@ -769,7 +786,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   )
                 : Row(
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.verified_user_outlined,
                         color: ShadowTheme.runnerAccent,
                       ),
@@ -841,7 +858,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           await AuthService.logout();
                           await _loadPrefsAndStats();
                         },
-                        child: const Text(
+                        child: Text(
                           'Sign out',
                           style: TextStyle(
                             color: ShadowTheme.signalRed,
@@ -877,7 +894,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           ),
                           Text(
                             _rankTitle.toUpperCase(),
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 1.4,
@@ -904,7 +921,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ],
                 ),
                 const SizedBox(height: 16),
-                const Divider(color: ShadowTheme.border, height: 1),
+                Divider(color: ShadowTheme.border, height: 1),
                 Row(
                   children: [
                     Expanded(
@@ -914,7 +931,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     Expanded(child: _GridCell('${_stats.wins}', 'WON')),
                   ],
                 ),
-                const Divider(color: ShadowTheme.border, height: 1),
+                Divider(color: ShadowTheme.border, height: 1),
                 Row(
                   children: [
                     Expanded(child: _GridCell(winRate, 'WIN RATE')),
@@ -927,7 +944,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                   ],
                 ),
-                const Divider(color: ShadowTheme.border, height: 1),
+                Divider(color: ShadowTheme.border, height: 1),
                 Row(
                   children: [
                     Expanded(
@@ -1114,24 +1131,25 @@ class _RedUtilityTileState extends State<_RedUtilityTile> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.16),
+            color: ShadowTheme.surface,
             borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: ShadowTheme.border),
           ),
           child: Row(
             children: [
-              Icon(widget.icon, color: Colors.white, size: 22),
+              Icon(widget.icon, color: ShadowTheme.signalRed, size: 22),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   widget.label,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w800,
-                    color: Colors.white,
+                    color: ShadowTheme.textPrimary,
                   ),
                 ),
               ),
-              const Icon(Icons.chevron_right_rounded, color: Colors.white70),
+              Icon(Icons.chevron_right_rounded, color: ShadowTheme.textSecondary),
             ],
           ),
         ),
@@ -1487,7 +1505,7 @@ class _CallsignDialogState extends State<_CallsignDialog> {
       backgroundColor: ShadowTheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: const BorderSide(color: ShadowTheme.border),
+        side: BorderSide(color: ShadowTheme.border),
       ),
       title: const Text('Name'),
       content: TextField(
@@ -1510,5 +1528,45 @@ class _CallsignDialogState extends State<_CallsignDialog> {
         ),
       ],
     );
+  }
+}
+
+class _PlayThemeBackdropPainter extends CustomPainter {
+  final Color accent;
+  final bool isLight;
+
+  const _PlayThemeBackdropPainter({
+    required this.accent,
+    required this.isLight,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final gridPaint = Paint()
+      ..color = accent.withValues(alpha: isLight ? 0.065 : 0.055)
+      ..strokeWidth = 1;
+    const step = 36.0;
+    for (double x = 0; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    }
+    for (double y = 0; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+
+    final center = Offset(size.width * 0.5, size.height * 0.44);
+    final ringPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    for (var i = 1; i <= 4; i++) {
+      ringPaint.color = accent.withValues(
+        alpha: (isLight ? 0.14 : 0.12) * (1 - i * 0.18),
+      );
+      canvas.drawCircle(center, i * 68.0, ringPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PlayThemeBackdropPainter oldDelegate) {
+    return oldDelegate.accent != accent || oldDelegate.isLight != isLight;
   }
 }

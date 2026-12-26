@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'screens/splash_screen.dart';
+import 'services/stats_service.dart';
 import 'services/storage_manager.dart';
 import 'services/update_service.dart';
 import 'theme/shadow_theme.dart';
@@ -12,6 +13,10 @@ Future<void> main() async {
   } catch (_) {}
   try {
     await UpdateService.cleanupDownloadedUpdate();
+  } catch (_) {}
+  try {
+    final savedTheme = await StatsService.getThemeId();
+    ShadowTheme.themeNotifier.value = AppThemeId.fromWire(savedTheme);
   } catch (_) {}
   runApp(const ShadowTagApp());
 }
@@ -32,12 +37,15 @@ class ShadowTagApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'ShadowTag',
-      debugShowCheckedModeBanner: false,
-      scrollBehavior: const _FluidScrollBehavior(),
-      theme: ShadowTheme.dark(),
-      home: const SplashScreen(),
+    return ValueListenableBuilder<AppThemeId>(
+      valueListenable: ShadowTheme.themeNotifier,
+      builder: (_, themeId, __) => MaterialApp(
+        title: 'ShadowTag',
+        debugShowCheckedModeBanner: false,
+        scrollBehavior: const _FluidScrollBehavior(),
+        theme: ShadowTheme.buildTheme(themeId),
+        home: const SplashScreen(),
+      ),
     );
   }
 }

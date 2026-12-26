@@ -207,7 +207,7 @@ class _HunterQrScannerScreenState extends State<HunterQrScannerScreen> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(
+                              Icon(
                                 Icons.videocam_off_rounded,
                                 color: ShadowTheme.signalRed,
                                 size: 40,

@@ -31,6 +31,7 @@ class StatsService {
   static const _kHapticsEnabled = 'shadowtag_haptics_enabled';
   static const _kSatelliteMap = 'shadowtag_satellite_map';
   static const _kRefreshRateHz = 'shadowtag_refresh_rate_hz';
+  static const _kThemeId = 'shadowtag_theme_id';
   static const _kOnboardingComplete = 'shadowtag_onboarding_complete';
   static const _kBirthDateIso = 'shadowtag_birth_date';
   static const _kAge = 'shadowtag_age';
@@ -185,6 +186,16 @@ class StatsService {
   static Future<void> setRefreshRateHz(int hz) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kRefreshRateHz, hz);
+  }
+
+  static Future<String?> getThemeId() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_kThemeId);
+  }
+
+  static Future<void> setThemeId(String id) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kThemeId, id);
   }
 
   static Future<bool> isOnboardingComplete() async {

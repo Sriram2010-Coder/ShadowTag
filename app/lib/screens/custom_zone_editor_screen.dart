@@ -349,7 +349,7 @@ class _CustomZoneEditorScreenState extends State<CustomZoneEditorScreen> {
                           width: 12,
                           height: 12,
                           child: Container(
-                            decoration: const BoxDecoration(
+                            decoration: BoxDecoration(
                               color: ShadowTheme.signalRed,
                               shape: BoxShape.circle,
                             ),
@@ -662,7 +662,7 @@ class _CustomZoneEditorScreenState extends State<CustomZoneEditorScreen> {
                                       : null,
                                   style: OutlinedButton.styleFrom(
                                     foregroundColor: Colors.white,
-                                    side: const BorderSide(
+                                    side: BorderSide(
                                       color: ShadowTheme.borderBright,
                                     ),
                                     padding: const EdgeInsets.symmetric(

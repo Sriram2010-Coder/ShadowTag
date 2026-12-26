@@ -275,7 +275,7 @@ class _MatchOverScreenState extends State<MatchOverScreen> {
                     },
                     style: OutlinedButton.styleFrom(
                       foregroundColor: ShadowTheme.textSecondary,
-                      side: const BorderSide(color: ShadowTheme.borderBright),
+                      side: BorderSide(color: ShadowTheme.borderBright),
                       padding: const EdgeInsets.symmetric(vertical: 15),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),
