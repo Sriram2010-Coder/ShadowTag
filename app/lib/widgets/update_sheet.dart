@@ -15,6 +15,8 @@ Future<void> showUpdateNotificationSheet(
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      isDismissible: false,
+      enableDrag: false,
       backgroundColor: Colors.transparent,
       builder: (_) => _UpdateNotificationSheet(release: release),
     );
@@ -73,7 +75,9 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
         final progress = dlState.progress;
         final error = downloading ? null : dlState.error;
 
-        return Container(
+        return PopScope(
+          canPop: !downloading,
+          child: Container(
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 16),
       decoration: BoxDecoration(
         color: ShadowTheme.surface,
@@ -319,7 +323,8 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
           ],
         ),
       ),
-    );
+    ),
+        );
       },
     );
   }
