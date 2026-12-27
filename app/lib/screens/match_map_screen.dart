@@ -73,6 +73,14 @@ class _MatchMapScreenState extends State<MatchMapScreen>
       duration: const Duration(seconds: 2),
     )..repeat();
     _loadPrefs();
+    if (widget.controller is WorkerGameController) {
+      final c = widget.controller as WorkerGameController;
+      StatsService.saveActiveSession(
+        roomCode: c.roomCode,
+        playerId: c.playerId,
+        nickname: c.nickname,
+      );
+    }
     widget.controller.addListener(_onStateChanged);
     _syncLockScreenTag();
     _startGpsStream();
@@ -373,6 +381,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
 
     if (!_navigatedToOver && state.phase == RoomPhase.ended) {
       _navigatedToOver = true;
+      StatsService.clearActiveSession();
       LockScreenService.clearTagCode();
       LockScreenService.setShowWhenLocked(false);
       final calories = (_distanceMeters / 1000.0) * 65.0;

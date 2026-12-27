@@ -33,6 +33,9 @@ class StatsService {
   static const _kRefreshRateHz = 'shadowtag_refresh_rate_hz';
   static const _kThemeId = 'shadowtag_theme_id';
   static const _kLogoId = 'shadowtag_logo_id';
+  static const _kActiveRoomCode = 'shadowtag_active_room_code';
+  static const _kActivePlayerId = 'shadowtag_active_player_id';
+  static const _kActivePlayerName = 'shadowtag_active_player_name';
   static const _kOnboardingComplete = 'shadowtag_onboarding_complete';
   static const _kBirthDateIso = 'shadowtag_birth_date';
   static const _kAge = 'shadowtag_age';
@@ -207,6 +210,41 @@ class StatsService {
   static Future<void> setLogoId(String id) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kLogoId, id);
+  }
+
+  static Future<void> saveActiveSession({
+    required String roomCode,
+    required String playerId,
+    required String nickname,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kActiveRoomCode, roomCode);
+    await prefs.setString(_kActivePlayerId, playerId);
+    await prefs.setString(_kActivePlayerName, nickname);
+  }
+
+  static Future<({String roomCode, String playerId, String nickname})?>
+      getActiveSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    final roomCode = prefs.getString(_kActiveRoomCode);
+    final playerId = prefs.getString(_kActivePlayerId);
+    final nickname = prefs.getString(_kActivePlayerName);
+    if (roomCode == null ||
+        roomCode.isEmpty ||
+        playerId == null ||
+        playerId.isEmpty ||
+        nickname == null ||
+        nickname.isEmpty) {
+      return null;
+    }
+    return (roomCode: roomCode, playerId: playerId, nickname: nickname);
+  }
+
+  static Future<void> clearActiveSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kActiveRoomCode);
+    await prefs.remove(_kActivePlayerId);
+    await prefs.remove(_kActivePlayerName);
   }
 
   static Future<bool> isOnboardingComplete() async {

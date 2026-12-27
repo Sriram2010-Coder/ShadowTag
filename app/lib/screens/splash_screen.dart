@@ -1,10 +1,15 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../config.dart';
+import '../models/game_models.dart';
+import '../services/game_engine.dart';
 import '../services/stats_service.dart';
 import '../theme/shadow_theme.dart';
 import 'home_screen.dart';
+import 'match_map_screen.dart';
 import 'onboarding_screen.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -110,8 +115,45 @@ class _SplashScreenState extends State<SplashScreen>
     _navigated = true;
     final done = await StatsService.isOnboardingComplete();
     if (!mounted) return;
-    final Widget next =
-        done ? const HomeScreen() : const OnboardingScreen();
+
+    Widget next = done ? const HomeScreen() : const OnboardingScreen();
+    if (done) {
+      final session = await StatsService.getActiveSession();
+      if (session != null && mounted) {
+        final controller = WorkerGameController(
+          workerBaseUrl: defaultWorkerWsUrl,
+          roomCode: session.roomCode,
+          playerId: session.playerId,
+          nickname: session.nickname,
+        );
+        final completer = Completer<bool>();
+        void onUpdate() {
+          final s = controller.state;
+          if (s != null && !completer.isCompleted) {
+            completer.complete(
+              s.phase == RoomPhase.headStart || s.phase == RoomPhase.active,
+            );
+          }
+        }
+
+        controller.addListener(onUpdate);
+        onUpdate();
+        final active = await completer.future.timeout(
+          const Duration(seconds: 4),
+          onTimeout: () => false,
+        );
+        controller.removeListener(onUpdate);
+
+        if (active && mounted) {
+          next = MatchMapScreen(controller: controller);
+        } else {
+          controller.dispose();
+          await StatsService.clearActiveSession();
+        }
+      }
+    }
+
+    if (!mounted) return;
     Navigator.of(context).pushReplacement(
       PageRouteBuilder<void>(
         transitionDuration: const Duration(milliseconds: 360),
