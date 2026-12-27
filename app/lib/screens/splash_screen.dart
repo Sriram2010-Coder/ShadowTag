@@ -30,10 +30,14 @@ class _SplashScreenState extends State<SplashScreen>
   late final Animation<double> _iconScale;
   late final Animation<double> _iconFade;
   bool _navigated = false;
+  String _logoId = '13';
 
   @override
   void initState() {
     super.initState();
+    StatsService.getLogoId().then((id) {
+      if (mounted) setState(() => _logoId = id);
+    });
     _letterStyle = ShadowTheme.brandFont(
       size: 38,
       color: Colors.white,
@@ -199,8 +203,12 @@ class _SplashScreenState extends State<SplashScreen>
                               ),
                               child: ClipOval(
                                 child: Image.asset(
-                                  'assets/logo.png',
+                                  'assets/logos/logo_$_logoId.png',
                                   fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => Image.asset(
+                                    'assets/logo.png',
+                                    fit: BoxFit.cover,
+                                  ),
                                 ),
                               ),
                             ),

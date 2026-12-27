@@ -32,6 +32,7 @@ class StatsService {
   static const _kSatelliteMap = 'shadowtag_satellite_map';
   static const _kRefreshRateHz = 'shadowtag_refresh_rate_hz';
   static const _kThemeId = 'shadowtag_theme_id';
+  static const _kLogoId = 'shadowtag_logo_id';
   static const _kOnboardingComplete = 'shadowtag_onboarding_complete';
   static const _kBirthDateIso = 'shadowtag_birth_date';
   static const _kAge = 'shadowtag_age';
@@ -196,6 +197,16 @@ class StatsService {
   static Future<void> setThemeId(String id) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kThemeId, id);
+  }
+
+  static Future<String> getLogoId() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_kLogoId) ?? '13';
+  }
+
+  static Future<void> setLogoId(String id) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kLogoId, id);
   }
 
   static Future<bool> isOnboardingComplete() async {

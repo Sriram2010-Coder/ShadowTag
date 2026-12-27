@@ -34,12 +34,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   AgentStats _stats = const AgentStats();
   AuthAccount? _account;
   String _nickname = 'Shadow';
+  String _activeLogoId = '13';
   int _secretTapCount = 0;
+  static const _iconChannel = MethodChannel('com.shadowtag.app/icon');
 
   @override
   void initState() {
     super.initState();
     _load();
+    StatsService.getLogoId().then((id) {
+      if (mounted) setState(() => _activeLogoId = id);
+    });
   }
 
   Future<void> _load() async {
@@ -367,7 +372,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               tabs: [
                 const Tab(text: 'General'),
-                Tab(text: 'Themes (${AppThemeId.values.length})'),
+                Tab(text: 'Themes & Logos'),
               ],
             ),
           ),
@@ -1131,10 +1136,115 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  static const _logoOptions = [
+    ('13', 'Phantom'),
+    ('9', 'Hood'),
+    ('10', 'Bolt'),
+    ('12', 'Chase'),
+    ('3', 'Pulse'),
+    ('1', 'Pin'),
+    ('2', 'Eclipse S'),
+    ('14', 'X-Tag'),
+  ];
+
+  Future<void> _selectLogo(String id) async {
+    if (_activeLogoId == id) return;
+    setState(() => _activeLogoId = id);
+    await StatsService.setLogoId(id);
+    try {
+      await _iconChannel.invokeMethod('setAppIcon', {'logoId': id});
+    } catch (_) {}
+  }
+
   Widget _buildThemesTab(AppThemeId activeTheme) {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
       children: [
+        Text(
+          'App Logo (${_logoOptions.length})',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            color: ShadowTheme.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Switch your ShadowTag launcher icon and splash screen logo.',
+          style: TextStyle(
+            fontSize: 12,
+            color: ShadowTheme.textSecondary,
+            height: 1.35,
+          ),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 98,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: _logoOptions.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 10),
+            itemBuilder: (context, index) {
+              final (id, label) = _logoOptions[index];
+              final selected = id == _activeLogoId;
+              return GestureDetector(
+                onTap: () => _selectLogo(id),
+                child: Container(
+                  width: 78,
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: ShadowTheme.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: selected
+                          ? ShadowTheme.palettes[activeTheme]!.accent
+                          : ShadowTheme.borderBright,
+                      width: selected ? 2 : 1,
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Image.asset(
+                          'assets/logos/logo_$id.png',
+                          width: 48,
+                          height: 48,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w500,
+                          color: selected
+                              ? ShadowTheme.palettes[activeTheme]!.accent
+                              : ShadowTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 22),
+        Text(
+          'Themes (${AppThemeId.values.length})',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            color: ShadowTheme.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 6),
         Padding(
           padding: const EdgeInsets.only(bottom: 14),
           child: Text(

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -44,6 +45,7 @@ class MainActivity : FlutterActivity() {
     private val fitnessChannelName = "com.shadowtag.app/fitness"
     private val updaterChannelName = "com.shadowtag.app/updater"
     private val displayChannelName = "com.shadowtag.app/display"
+    private val iconChannelName = "com.shadowtag.app/icon"
     private val notifChannelId = "shadowtag_tag_code"
     private val notifId = 4201
     private val reqPostNotif = 4202
@@ -413,6 +415,35 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, iconChannelName)
+            .setMethodCallHandler { call, result ->
+                if (call.method == "setAppIcon") {
+                    val logoId = call.argument<String>("logoId") ?: "13"
+                    val allIds = listOf("13", "9", "10", "12", "3", "1", "2", "14")
+                    val chosen = if (allIds.contains(logoId)) logoId else "13"
+                    try {
+                        val pm = packageManager
+                        for (id in allIds) {
+                            val state = if (id == chosen) {
+                                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                            } else {
+                                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                            }
+                            pm.setComponentEnabledSetting(
+                                ComponentName(this, "$packageName.LogoAlias$id"),
+                                state,
+                                PackageManager.DONT_KILL_APP
+                            )
+                        }
+                        result.success(true)
+                    } catch (_: Throwable) {
+                        result.success(false)
+                    }
+                } else {
+                    result.notImplemented()
                 }
             }
     }
