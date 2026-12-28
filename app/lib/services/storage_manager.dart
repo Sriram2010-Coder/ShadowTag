@@ -114,11 +114,19 @@ class StorageManager {
 
   static Future<void> wipeAllData() async {
     final prefs = await SharedPreferences.getInstance();
+    // Read policy before clearing, then restore it after so the app remembers
+    // the user's preferred storage policy (migrate/reset_stats/wipeAll) across wipes.
     final policy = prefs.getString(_kUpdatePolicy);
     await prefs.clear();
     await prefs.setInt(_kStorageVersion, appStorageVersion);
+    // Always re-establish a default policy after a full wipe; if a policy existed
+    // before, restore it so the app's migration behavior is consistent.
     if (policy != null) {
       await prefs.setString(_kUpdatePolicy, policy);
+    } else {
+      // No prior policy: default to migrate so stored data can be carried forward
+      // if the user later enables migration.
+      await prefs.setString(_kUpdatePolicy, UpdateStoragePolicy.migrate.wire);
     }
   }
 }
