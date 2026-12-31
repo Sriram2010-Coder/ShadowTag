@@ -86,7 +86,11 @@ pub unsafe extern "C" fn shadowtag_filter_gps(
         return 0;
     }
 
-    if !prev_lat.is_finite() || !prev_lng.is_finite() || dt_seconds <= 0.0 {
+    if !prev_lat.is_finite()
+        || !prev_lng.is_finite()
+        || !dt_seconds.is_finite()
+        || dt_seconds <= 0.0
+    {
         if !out_lat.is_null() {
             *out_lat = next_lat;
         }
@@ -125,70 +129,83 @@ pub unsafe extern "C" fn shadowtag_process_voice_wav(
     wav_len: usize,
     effect_id: i32,
 ) -> usize {
-    if wav_ptr.is_null() || wav_len < 44 {
+    if wav_ptr.is_null() || wav_len < 44 || wav_len > isize::MAX as usize || wav_len > 2_000_000 {
         return 0;
     }
-    let buf = slice::from_raw_parts_mut(wav_ptr, wav_len);
-    if &buf[0..4] != b"RIFF" || &buf[8..12] != b"WAVE" {
-        return 0;
-    }
-
-    // Locate the `data` chunk cleanly (handles standard 44-byte and extended WAV headers).
-    let mut pos = 12usize;
-    let mut sample_rate = 16000u32;
-    let mut data_offset = 0usize;
-    let mut data_bytes = 0usize;
-
-    while pos + 8 <= buf.len() {
-        let chunk_id = &buf[pos..pos + 4];
-        let chunk_size = u32::from_le_bytes([
-            buf[pos + 4],
-            buf[pos + 5],
-            buf[pos + 6],
-            buf[pos + 7],
-        ]) as usize;
-        if chunk_id == b"fmt " && pos + 20 <= buf.len() {
-            sample_rate = u32::from_le_bytes([
-                buf[pos + 12],
-                buf[pos + 13],
-                buf[pos + 14],
-                buf[pos + 15],
-            ])
-            .max(8000);
-        } else if chunk_id == b"data" {
-            data_offset = pos + 8;
-            data_bytes = chunk_size.min(buf.len().saturating_sub(data_offset));
-            break;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let buf = slice::from_raw_parts_mut(wav_ptr, wav_len);
+        if &buf[0..4] != b"RIFF" || &buf[8..12] != b"WAVE" {
+            return 0;
         }
-        pos = pos.saturating_add(8).saturating_add(chunk_size);
-        if chunk_size % 2 == 1 {
-            pos = pos.saturating_add(1);
+
+        // Locate the `data` chunk cleanly (handles standard 44-byte and extended WAV headers).
+        let mut pos = 12usize;
+        let mut sample_rate = 16000u32;
+        let mut data_offset = 0usize;
+        let mut data_bytes = 0usize;
+
+        while buf.len().saturating_sub(pos) >= 8 {
+            let chunk_id = &buf[pos..pos + 4];
+            let chunk_size = u32::from_le_bytes([
+                buf[pos + 4],
+                buf[pos + 5],
+                buf[pos + 6],
+                buf[pos + 7],
+            ]) as usize;
+            if chunk_id == b"fmt " && buf.len().saturating_sub(pos) >= 24 {
+                let audio_format = u16::from_le_bytes([buf[pos + 8], buf[pos + 9]]);
+                let num_channels = u16::from_le_bytes([buf[pos + 10], buf[pos + 11]]);
+                let bits_per_sample = u16::from_le_bytes([buf[pos + 22], buf[pos + 23]]);
+                if audio_format != 1 || num_channels != 1 || bits_per_sample != 16 {
+                    return 0;
+                }
+                sample_rate = u32::from_le_bytes([
+                    buf[pos + 12],
+                    buf[pos + 13],
+                    buf[pos + 14],
+                    buf[pos + 15],
+                ])
+                .max(8000);
+            } else if chunk_id == b"data" {
+                data_offset = pos + 8;
+                data_bytes = chunk_size.min(buf.len().saturating_sub(data_offset));
+                break;
+            }
+            let Some(next) = pos
+                .checked_add(8)
+                .and_then(|p| p.checked_add(chunk_size))
+                .and_then(|p| if chunk_size % 2 == 1 { p.checked_add(1) } else { Some(p) })
+            else {
+                break;
+            };
+            pos = next;
         }
-    }
 
-    if data_offset == 0 || data_bytes < 4 {
-        return 0;
-    }
+        if data_offset == 0 || data_bytes < 4 {
+            return 0;
+        }
 
-    let sample_count = data_bytes / 2;
-    let mut samples = Vec::with_capacity(sample_count);
-    for i in 0..sample_count {
-        let lo = buf[data_offset + i * 2];
-        let hi = buf[data_offset + i * 2 + 1];
-        samples.push(i16::from_le_bytes([lo, hi]) as f32 / 32768.0);
-    }
+        let sample_count = data_bytes / 2;
+        let mut samples = Vec::with_capacity(sample_count);
+        for i in 0..sample_count {
+            let lo = buf[data_offset + i * 2];
+            let hi = buf[data_offset + i * 2 + 1];
+            samples.push(i16::from_le_bytes([lo, hi]) as f32 / 32768.0);
+        }
 
-    let effect = VoiceEffect::from_i32(effect_id);
-    process_pcm_samples(&mut samples, sample_rate as f32, effect);
+        let effect = VoiceEffect::from_i32(effect_id);
+        process_pcm_samples(&mut samples, sample_rate as f32, effect);
 
-    for (i, &s) in samples.iter().take(sample_count).enumerate() {
-        let clamped = (s.clamp(-0.98, 0.98) * 32767.0) as i16;
-        let bytes = clamped.to_le_bytes();
-        buf[data_offset + i * 2] = bytes[0];
-        buf[data_offset + i * 2 + 1] = bytes[1];
-    }
+        for (i, &s) in samples.iter().take(sample_count).enumerate() {
+            let clamped = (s.clamp(-0.98, 0.98) * 32767.0) as i16;
+            let bytes = clamped.to_le_bytes();
+            buf[data_offset + i * 2] = bytes[0];
+            buf[data_offset + i * 2 + 1] = bytes[1];
+        }
 
-    wav_len
+        wav_len
+    }));
+    result.unwrap_or(0)
 }
 
 fn process_pcm_samples(samples: &mut [f32], sample_rate: f32, effect: VoiceEffect) {
@@ -327,7 +344,12 @@ mod tests {
         wav[8..12].copy_from_slice(b"WAVE");
         wav[12..16].copy_from_slice(b"fmt ");
         wav[16..20].copy_from_slice(&16u32.to_le_bytes());
+        wav[20..22].copy_from_slice(&1u16.to_le_bytes()); // PCM
+        wav[22..24].copy_from_slice(&1u16.to_le_bytes()); // mono
         wav[24..28].copy_from_slice(&16000u32.to_le_bytes());
+        wav[28..32].copy_from_slice(&32000u32.to_le_bytes()); // byte rate
+        wav[32..34].copy_from_slice(&2u16.to_le_bytes()); // block align
+        wav[34..36].copy_from_slice(&16u16.to_le_bytes()); // 16-bit
         wav[36..40].copy_from_slice(b"data");
         wav[40..44].copy_from_slice(&3200u32.to_le_bytes());
         for i in 0..1600 {

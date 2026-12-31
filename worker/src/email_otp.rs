@@ -95,14 +95,22 @@ pub async fn send_otp_email(
     nickname: &str,
     otp: &str,
 ) -> std::result::Result<(), String> {
-    let subject = format!("ShadowTag verification code: {otp}");
+    let subject = "Your ShadowTag verification code".to_string();
     let text = format!(
         "Your ShadowTag password reset code is: {otp}\n\nThis code expires in 10 minutes. If you didn't request a reset, ignore this email."
     );
     let html = render_otp_html(nickname, otp);
 
     if let Some(webhook_url) = get_secret_or_var(env, "EMAIL_WEBHOOK_URL") {
-        let webhook_secret = get_secret_or_var(env, "EMAIL_WEBHOOK_SECRET").unwrap_or_default();
+        let lower = webhook_url.to_ascii_lowercase();
+        if !lower.starts_with("https://script.google.com/") {
+            console_error!("Email webhook URL rejected (must be https://script.google.com/)");
+            return Err("Invalid EMAIL_WEBHOOK_URL host".into());
+        }
+        let Some(webhook_secret) = get_secret_or_var(env, "EMAIL_WEBHOOK_SECRET") else {
+            console_error!("EMAIL_WEBHOOK_SECRET is not configured");
+            return Err("EMAIL_WEBHOOK_SECRET missing".into());
+        };
         let (status, body) = post_json(
             &webhook_url,
             &[],
@@ -117,18 +125,20 @@ pub async fn send_otp_email(
         .await?;
 
         if status >= 400 {
-            console_error!("Email webhook failed: HTTP {status} body={body}");
+            console_error!("Email webhook failed: HTTP {status}");
             return Err(format!("Email webhook HTTP {status}"));
         }
-        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&body) {
-            if parsed.get("ok").and_then(|v| v.as_bool()) == Some(false) {
-                let err = parsed
-                    .get("error")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("webhook rejected");
-                console_error!("Email webhook error: {err}");
-                return Err(format!("Email webhook error: {err}"));
-            }
+        let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&body) else {
+            console_error!("Email webhook returned non-JSON response");
+            return Err("Email webhook returned invalid response".into());
+        };
+        if parsed.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+            let err = parsed
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("webhook rejected");
+            console_error!("Email webhook error: {err}");
+            return Err(format!("Email webhook error: {err}"));
         }
         return Ok(());
     }

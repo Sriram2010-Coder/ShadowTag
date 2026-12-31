@@ -39,6 +39,12 @@ class _RunnerTagQrScreenState extends State<RunnerTagQrScreen> {
   }
 
   @override
+  void dispose() {
+    LockScreenService.setShowWhenLocked(false);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final qrPayload =
         'SHADOWTAG:${widget.roomCode}:${widget.playerId}:${widget.tagCode}';
@@ -154,19 +160,19 @@ class _HunterQrScannerScreenState extends State<HunterQrScannerScreen> {
       if (raw.isEmpty) continue;
       if (raw.toUpperCase().startsWith('SHADOWTAG:')) {
         final parts = raw.split(':');
-        if (parts.length >= 4) {
+        if (parts.length == 4) {
           final qrRoom = parts[1].trim().toUpperCase();
-          final candidate = parts.last.trim();
-          final roomOk = widget.roomCode == null ||
+          final qrPlayerId = parts[2].trim();
+          final candidate = parts[3].trim();
+          final roomOk = widget.roomCode != null &&
               qrRoom == widget.roomCode!.trim().toUpperCase();
-          if (roomOk && RegExp(r'^\d{6}$').hasMatch(candidate)) {
+          if (roomOk &&
+              qrPlayerId.isNotEmpty &&
+              RegExp(r'^\d{6}$').hasMatch(candidate)) {
             _finishWithCode(candidate);
             return;
           }
         }
-      } else if (RegExp(r'^\d{6}$').hasMatch(raw)) {
-        _finishWithCode(raw);
-        return;
       }
     }
   }
@@ -216,7 +222,10 @@ class _HunterQrScannerScreenState extends State<HunterQrScannerScreen> {
                               Text(
                                 'Camera unavailable (${error.errorCode.name})',
                                 textAlign: TextAlign.center,
-                                style: ShadowTheme.buttonFont(size: 14),
+                                style: ShadowTheme.buttonFont(
+                                  size: 14,
+                                  color: ShadowTheme.textPrimary,
+                                ),
                               ),
                               if (detail != null && detail.isNotEmpty) ...[
                                 const SizedBox(height: 4),
@@ -228,7 +237,11 @@ class _HunterQrScannerScreenState extends State<HunterQrScannerScreen> {
                               ],
                               const SizedBox(height: 8),
                               TextButton.icon(
-                                onPressed: () => _scannerCtrl.start(),
+                                onPressed: () async {
+                                  try {
+                                    await _scannerCtrl.start();
+                                  } catch (_) {}
+                                },
                                 icon: const Icon(Icons.refresh_rounded, size: 18),
                                 label: const Text('Retry camera'),
                               ),

@@ -8,6 +8,7 @@ import '../services/fitness_integration_service.dart';
 import '../services/stats_service.dart';
 import '../services/update_service.dart';
 import '../theme/shadow_theme.dart';
+import '../widgets/micro_interactions.dart';
 import '../widgets/update_sheet.dart';
 import 'auth_sheet.dart';
 
@@ -411,10 +412,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     backgroundColor:
                                         ShadowTheme.surfaceElevated,
                                     child: Text(
-                                      _nickname[0].toUpperCase(),
-                                      style: const TextStyle(
+                                      _nickname.isNotEmpty
+                                          ? _nickname.characters.first.toUpperCase()
+                                          : '?',
+                                      style: TextStyle(
                                         fontWeight: FontWeight.w900,
-                                        color: Colors.white,
+                                        color: ShadowTheme.textPrimary,
                                       ),
                                     ),
                                   ),
@@ -596,22 +599,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                               height: 1.4,
                                             ),
                                           ),
-                                          actions: [
-                                            TextButton(
-                                              onPressed: () =>
-                                                  Navigator.of(ctx).pop(false),
-                                              child: const Text('Cancel'),
-                                            ),
-                                            ElevatedButton(
-                                              style: ElevatedButton.styleFrom(
-                                                backgroundColor:
-                                                    ShadowTheme.hunterAccent,
-                                              ),
-                                              onPressed: () =>
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.of(ctx).pop(false),
+                                            child: const Text('Cancel'),
+                                          ),
+                                          SizedBox(
+                                            width: 150,
+                                            child: HoldToConfirmButton(
+                                              label: 'Hold to Delete',
+                                              holdingLabel: 'Deleting…',
+                                              onConfirmed: () =>
                                                   Navigator.of(ctx).pop(true),
-                                              child: const Text('Delete'),
                                             ),
-                                          ],
+                                          ),
+                                        ],
                                         ),
                                       );
                                       if (confirm != true) return;
@@ -765,7 +768,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               style: ShadowTheme.monoFont(
                                 size: 12,
                                 color: _refreshRateHz == option
-                                    ? Colors.white
+                                    ? ShadowTheme.onAccent
                                     : ShadowTheme.textSecondary,
                               ),
                             ),
@@ -811,6 +814,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChanged: (v) async {
                     if (v) await StatsService.unlockFitness();
                     await StatsService.setFitnessEnabled(v);
+                    if (!mounted) return;
                     setState(() {
                       _fitnessUnlocked = v || _fitnessUnlocked;
                       _fitnessEnabled = v;
@@ -847,11 +851,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             children: [
                               Row(
                                 children: [
-                                  Text(
-                                    provider.name,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 14,
+                                  Flexible(
+                                    child: Text(
+                                      provider.name,
+                                      overflow: TextOverflow.ellipsis,
+                                      maxLines: 1,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 14,
+                                      ),
                                     ),
                                   ),
                                   const SizedBox(width: 6),
@@ -1149,11 +1157,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _selectLogo(String id) async {
     if (_activeLogoId == id) return;
+    final prev = _activeLogoId;
     setState(() => _activeLogoId = id);
-    await StatsService.setLogoId(id);
+    var ok = false;
     try {
-      await _iconChannel.invokeMethod('setAppIcon', {'logoId': id});
-    } catch (_) {}
+      final res =
+          await _iconChannel.invokeMethod<bool>('setAppIcon', {'logoId': id});
+      ok = res ?? false;
+    } catch (_) {
+      ok = false;
+    }
+    if (!mounted) return;
+    if (ok) {
+      await StatsService.setLogoId(id);
+    } else {
+      setState(() => _activeLogoId = prev);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not switch app icon on this device.')),
+      );
+    }
   }
 
   Widget _buildThemesTab(AppThemeId activeTheme) {

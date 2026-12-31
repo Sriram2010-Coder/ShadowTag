@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../models/game_models.dart';
+import '../services/ble_proximity_service.dart';
 import '../services/game_engine.dart';
 import '../services/geo_math.dart';
 import '../services/haptics_service.dart';
@@ -188,6 +189,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
       final key = '${state.roomCode}:${self.tagCode}';
       if (_shownLockTagKey != key) {
         _shownLockTagKey = key;
+        BleProximityService.startAdvertising(state.roomCode);
         LockScreenService.setShowWhenLocked(true);
         LockScreenService.showTagCode(
           code: self.tagCode!,
@@ -197,6 +199,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
       }
     } else if (_shownLockTagKey != null) {
       _shownLockTagKey = null;
+      BleProximityService.stopAdvertising();
       LockScreenService.clearTagCode();
       LockScreenService.setShowWhenLocked(false);
     }
@@ -218,6 +221,29 @@ class _MatchMapScreenState extends State<MatchMapScreen>
         ),
       ),
     );
+  }
+
+  bool _claimingTag = false;
+
+  Future<void> _claimTagProximity(RoomState state) async {
+    if (_claimingTag) return;
+    setState(() => _claimingTag = true);
+    try {
+      HapticFeedback.mediumImpact();
+      _showToast('CHECKING NEARBY BLUETOOTH…');
+      final ble = await BleProximityService.scanNearby(state.roomCode);
+      if (!mounted) return;
+      await widget.controller.claimTag(bleVerified: ble.found);
+      if (mounted) {
+        _showToast(
+          ble.found
+              ? 'BLE ARM\'S-REACH LOCK — CLAIM SENT!'
+              : 'GPS CLAIM SENT (15s COUNTDOWN)',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _claimingTag = false);
+    }
   }
 
   Future<void> _openHunterScanner() async {
@@ -313,6 +339,8 @@ class _MatchMapScreenState extends State<MatchMapScreen>
             health: _currentHealth(),
           );
         }
+      }, onError: (_) {
+        if (mounted) _showToast('GPS SIGNAL LOST');
       });
     } catch (_) {
       // Fallback for simulators/indoor devices.
@@ -385,18 +413,35 @@ class _MatchMapScreenState extends State<MatchMapScreen>
       LockScreenService.clearTagCode();
       LockScreenService.setShowWhenLocked(false);
       final calories = (_distanceMeters / 1000.0) * 65.0;
-      // Dismiss any pushed QR / scanner route above MatchMapScreen cleanly.
-      Navigator.of(context).popUntil((r) => r.isCurrent || r.isFirst);
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute<void>(
-          builder: (_) => MatchOverScreen(
-            controller: widget.controller,
-            distanceMeters: _distanceMeters,
-            calories: calories,
+      final selfRoute = ModalRoute.of(context);
+      final isRootRoute = selfRoute?.isFirst ?? !Navigator.of(context).canPop();
+      if (isRootRoute) {
+        // Entered directly from SplashScreen auto-reconnect: replace root so
+        // MatchMapScreen is disposed and MatchOverScreen can route back to Home.
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute<void>(
+            builder: (_) => MatchOverScreen(
+              controller: widget.controller,
+              distanceMeters: _distanceMeters,
+              calories: calories,
+            ),
           ),
-        ),
-        (route) => route.isFirst,
-      );
+          (_) => false,
+        );
+      } else {
+        // Dismiss any pushed QR / scanner route above MatchMapScreen cleanly.
+        Navigator.of(context).popUntil((r) => r == selfRoute || r.isFirst);
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute<void>(
+            builder: (_) => MatchOverScreen(
+              controller: widget.controller,
+              distanceMeters: _distanceMeters,
+              calories: calories,
+            ),
+          ),
+          (route) => route.isFirst,
+        );
+      }
     }
   }
 
@@ -564,8 +609,215 @@ class _MatchMapScreenState extends State<MatchMapScreen>
     return 'RETURN IN ${left}s';
   }
 
+  Widget _buildRunnerClaimBanner(RoomState state, PendingTagClaim claim) {
+    final leftSec = ((claim.expiresAt - DateTime.now().millisecondsSinceEpoch) /
+            1000)
+        .ceil()
+        .clamp(0, 30);
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: ShadowTheme.modalSurface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: claim.bleVerified
+              ? ShadowTheme.signalRed
+              : ShadowTheme.warningAmber,
+          width: 1.6,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                claim.bleVerified
+                    ? Icons.bluetooth_connected_rounded
+                    : Icons.my_location_rounded,
+                size: 18,
+                color: claim.bleVerified
+                    ? ShadowTheme.signalRed
+                    : ShadowTheme.warningAmber,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  claim.bleVerified
+                      ? '${claim.hunterNickname} caught you (BLE Verified)!'
+                      : '${claim.hunterNickname} claims a tag (${claim.distanceMeters.toStringAsFixed(0)}m)',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 13.5,
+                    color: ShadowTheme.textPrimary,
+                  ),
+                ),
+              ),
+              Text(
+                '${leftSec}s',
+                style: ShadowTheme.monoFont(
+                  size: 14,
+                  color: ShadowTheme.signalRed,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            claim.disputed
+                ? 'Disputed — live ping visible to Hunters for ${leftSec}s.'
+                : 'Ignore or disconnect = auto-tagged in ${leftSec}s.',
+            style: ShadowTheme.bodyFont(size: 11.5),
+          ),
+          if (!claim.disputed) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: _SmallActionChip(
+                    label: 'Show QR',
+                    color: ShadowTheme.runnerDeep,
+                    onTap: () => _openRunnerTagQr(state),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _SmallActionChip(
+                    label: 'I\'m Caught',
+                    color: ShadowTheme.signalRed,
+                    onTap: () => widget.controller.respondTagClaim(
+                      claimId: claim.claimId,
+                      action: 'confirm',
+                    ),
+                  ),
+                ),
+                if (!claim.bleVerified) ...[
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _SmallActionChip(
+                      label: claim.runnerDisputesUsed >= 1
+                          ? 'Out (1/1)'
+                          : 'Dispute',
+                      color: ShadowTheme.warningAmber,
+                      onTap: () => widget.controller.respondTagClaim(
+                        claimId: claim.claimId,
+                        action: 'dispute',
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHostClaimCard(PendingTagClaim claim) {
+    final leftSec = ((claim.expiresAt - DateTime.now().millisecondsSinceEpoch) /
+            1000)
+        .ceil()
+        .clamp(0, 30);
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: ShadowTheme.modalSurface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: ShadowTheme.warningAmber, width: 1.4),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            claim.disputed
+                ? 'HOST REFEREE · DISPUTED (${leftSec}s)'
+                : 'TAG CLAIM · ${leftSec}s',
+            style: ShadowTheme.badgeFont(
+              size: 10.5,
+              color: ShadowTheme.warningAmber,
+              letterSpacing: 1.1,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${claim.hunterNickname} → ${claim.runnerNickname} · ${claim.distanceMeters.toStringAsFixed(1)}m · ${claim.bleVerified ? "BLE Locked" : "GPS only"} · Disputes ${claim.runnerDisputesUsed}/1',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: ShadowTheme.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _SmallActionChip(
+                  label: 'Confirm Tag',
+                  color: ShadowTheme.signalRed,
+                  onTap: () => widget.controller.resolveTagClaim(
+                    claimId: claim.claimId,
+                    decision: 'confirm',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _SmallActionChip(
+                  label: 'Dismiss',
+                  color: ShadowTheme.borderBright,
+                  onTap: () => widget.controller.resolveTagClaim(
+                    claimId: claim.claimId,
+                    decision: 'dismiss',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHunterClaimPill(PendingTagClaim claim) {
+    final leftSec = ((claim.expiresAt - DateTime.now().millisecondsSinceEpoch) /
+            1000)
+        .ceil()
+        .clamp(0, 30);
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: ShadowTheme.modalSurface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: claim.disputed
+              ? ShadowTheme.warningAmber
+              : ShadowTheme.signalRed,
+        ),
+      ),
+      child: Text(
+        claim.disputed
+            ? '${claim.runnerNickname} disputed — live ping active (${leftSec}s)'
+            : 'Claim sent to ${claim.runnerNickname} (${claim.bleVerified ? "BLE" : "GPS"}) · ${leftSec}s',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w800,
+          color: ShadowTheme.textPrimary,
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
+    BleProximityService.stopAdvertising();
     _gpsSub?.cancel();
     _countdownTimer?.cancel();
     _toastTimer?.cancel();
@@ -1454,6 +1706,16 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                             ],
                           ),
                         ),
+                      if (state.pendingClaims.isNotEmpty) ...[
+                        for (final claim in state.pendingClaims) ...[
+                          if (claim.runnerId == self.id)
+                            _buildRunnerClaimBanner(state, claim)
+                          else if (self.isHost)
+                            _buildHostClaimCard(claim)
+                          else if (claim.hunterId == self.id)
+                            _buildHunterClaimPill(claim),
+                        ],
+                      ],
                       if (self.role == PlayerRole.runner ||
                           self.role == PlayerRole.hunter)
                         Container(
@@ -1519,7 +1781,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                 ),
                                 const SizedBox(width: 6),
                               ],
-                              if (self.role == PlayerRole.hunter)
+                              if (self.role == PlayerRole.hunter) ...[
                                 Expanded(
                                   child: _SmallActionChip(
                                     label: 'Scan Tag QR',
@@ -1527,6 +1789,20 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                     onTap: _openHunterScanner,
                                   ),
                                 ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: _SmallActionChip(
+                                    label: _claimingTag
+                                        ? 'Scanning…'
+                                        : 'Claim Tag',
+                                    color: ShadowTheme.warningAmber,
+                                    onTap: (_claimingTag ||
+                                            state.phase != RoomPhase.active)
+                                        ? null
+                                        : () => _claimTagProximity(state),
+                                  ),
+                                ),
+                              ],
                               if (self.role == PlayerRole.runner)
                                 Expanded(
                                   child: _SmallActionChip(

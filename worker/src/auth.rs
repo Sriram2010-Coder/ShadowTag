@@ -493,7 +493,7 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
 
         if let Err(_reason) = email_otp::send_otp_email(env, &email, &user.nickname, &otp).await {
             let _ = db
-                .prepare("DELETE FROM password_reset_otps WHERE email = ?")
+                .prepare("UPDATE password_reset_otps SET otp_hash = '', expires_at = 0 WHERE email = ?")
                 .bind(&[JsValue::from_str(&email)])?
                 .run()
                 .await;
@@ -563,7 +563,7 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
         };
 
         let now = now_ms();
-        if now > otp_row.expires_at {
+        if otp_row.otp_hash.is_empty() || now > otp_row.expires_at {
             let _ = db
                 .prepare("DELETE FROM password_reset_otps WHERE email = ?")
                 .bind(&[JsValue::from_str(&email)])?
@@ -575,10 +575,32 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
             )?));
         }
 
-        if otp_row.attempts >= OTP_MAX_ATTEMPTS {
+        // Atomically reserve an attempt BEFORE verifying to prevent concurrent brute-force.
+        let reserve = db
+            .prepare(
+                "UPDATE password_reset_otps SET attempts = attempts + 1
+                 WHERE email = ? AND otp_hash != '' AND expires_at >= ? AND attempts < ?",
+            )
+            .bind(&[
+                JsValue::from_str(&email),
+                JsValue::from_f64(now as f64),
+                JsValue::from_f64(OTP_MAX_ATTEMPTS as f64),
+            ])?
+            .run()
+            .await?;
+        let reserved = reserve
+            .meta()
+            .ok()
+            .flatten()
+            .and_then(|m| m.changes)
+            .unwrap_or(0);
+        if reserved == 0 {
             let _ = db
-                .prepare("DELETE FROM password_reset_otps WHERE email = ?")
-                .bind(&[JsValue::from_str(&email)])?
+                .prepare("DELETE FROM password_reset_otps WHERE email = ? AND attempts >= ?")
+                .bind(&[
+                    JsValue::from_str(&email),
+                    JsValue::from_f64(OTP_MAX_ATTEMPTS as f64),
+                ])?
                 .run()
                 .await;
             return Ok(Some(err_resp(
@@ -587,8 +609,8 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
             )?));
         }
 
+        let next_attempts = otp_row.attempts + 1;
         if !verify_password(&format!("{email}:{otp}"), &otp_row.otp_hash, &otp_row.otp_salt) {
-            let next_attempts = otp_row.attempts + 1;
             if next_attempts >= OTP_MAX_ATTEMPTS {
                 let _ = db
                     .prepare("DELETE FROM password_reset_otps WHERE email = ?")
@@ -600,54 +622,26 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
                     429,
                 )?));
             }
-            let _ = db
-                .prepare("UPDATE password_reset_otps SET attempts = ? WHERE email = ?")
-                .bind(&[
-                    JsValue::from_f64(next_attempts as f64),
-                    JsValue::from_str(&email),
-                ])?
-                .run()
-                .await;
-            let left = OTP_MAX_ATTEMPTS - next_attempts;
+            let left = (OTP_MAX_ATTEMPTS - next_attempts).max(0);
             return Ok(Some(err_resp(
                 &format!("Invalid verification code. {left} attempt(s) left."),
                 401,
             )?));
         }
 
-        let (next_hash, next_salt) = hash_password(&new_password, None);
-        let token = generate_token();
-
-        let results = db
-            .batch(vec![
-                db.prepare("DELETE FROM password_reset_otps WHERE email = ? AND otp_hash = ?")
-                    .bind(&[
-                        JsValue::from_str(&email),
-                        JsValue::from_str(&otp_row.otp_hash),
-                    ])?,
-                db.prepare("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?")
-                    .bind(&[
-                        JsValue::from_str(&next_hash),
-                        JsValue::from_str(&next_salt),
-                        JsValue::from_str(&user.id),
-                    ])?,
-                db.prepare("DELETE FROM sessions WHERE user_id = ?")
-                    .bind(&[JsValue::from_str(&user.id)])?,
-                db.prepare(
-                    "INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-                )
-                .bind(&[
-                    JsValue::from_str(&token),
-                    JsValue::from_str(&user.id),
-                    JsValue::from_f64(now as f64),
-                    JsValue::from_f64((now + SESSION_TTL_MS) as f64),
-                ])?,
-            ])
+        // Consume OTP atomically FIRST before changing password/sessions (prevents double-spend).
+        let consume_res = db
+            .prepare("DELETE FROM password_reset_otps WHERE email = ? AND otp_hash = ?")
+            .bind(&[
+                JsValue::from_str(&email),
+                JsValue::from_str(&otp_row.otp_hash),
+            ])?
+            .run()
             .await?;
-
-        let consumed = results
-            .first()
-            .and_then(|r| r.meta().ok().flatten())
+        let consumed = consume_res
+            .meta()
+            .ok()
+            .flatten()
             .and_then(|m| m.changes)
             .unwrap_or(0);
         if consumed == 0 {
@@ -656,6 +650,30 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
                 401,
             )?));
         }
+
+        let (next_hash, next_salt) = hash_password(&new_password, None);
+        let token = generate_token();
+
+        db.batch(vec![
+            db.prepare("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?")
+                .bind(&[
+                    JsValue::from_str(&next_hash),
+                    JsValue::from_str(&next_salt),
+                    JsValue::from_str(&user.id),
+                ])?,
+            db.prepare("DELETE FROM sessions WHERE user_id = ?")
+                .bind(&[JsValue::from_str(&user.id)])?,
+            db.prepare(
+                "INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            )
+            .bind(&[
+                JsValue::from_str(&token),
+                JsValue::from_str(&user.id),
+                JsValue::from_f64(now as f64),
+                JsValue::from_f64((now + SESSION_TTL_MS) as f64),
+            ])?,
+        ])
+        .await?;
 
         let stats_row = db
             .prepare("SELECT * FROM user_stats WHERE user_id = ?")
@@ -755,6 +773,8 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
             return Ok(Some(err_resp("Unauthorized", 401)?));
         };
         db.batch(vec![
+            db.prepare("DELETE FROM password_reset_otps WHERE email = ?")
+                .bind(&[JsValue::from_str(&user.email)])?,
             db.prepare("DELETE FROM sessions WHERE user_id = ?")
                 .bind(&[JsValue::from_str(&user.id)])?,
             db.prepare("DELETE FROM user_stats WHERE user_id = ?")
@@ -791,6 +811,8 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
         }
 
         db.batch(vec![
+            db.prepare("DELETE FROM password_reset_otps WHERE email = ?")
+                .bind(&[JsValue::from_str(&user.email)])?,
             db.prepare("DELETE FROM sessions WHERE user_id = ?")
                 .bind(&[JsValue::from_str(&user.id)])?,
             db.prepare("DELETE FROM user_stats WHERE user_id = ?")
@@ -869,6 +891,12 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
             .map(|s| s.chars().take(20).collect())
             .unwrap_or_else(|| user.nickname.clone());
 
+        let safe_wins = in_wins.min(in_matches);
+        let safe_initial_enabled = if has_enabled && in_unlocked >= 1.0 {
+            in_enabled
+        } else {
+            0.0
+        };
         let now = now_ms();
         db.batch(vec![
             db.prepare("UPDATE users SET nickname = ? WHERE id = ?")
@@ -878,23 +906,23 @@ pub async fn handle_auth_request(req: &mut Request, env: &Env) -> Result<Option<
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(user_id) DO UPDATE SET
                    matches_played = MAX(user_stats.matches_played, excluded.matches_played),
-                   wins = MAX(user_stats.wins, excluded.wins),
+                   wins = MIN(MAX(user_stats.wins, excluded.wins), MAX(user_stats.matches_played, excluded.matches_played)),
                    best_survival_seconds = MAX(user_stats.best_survival_seconds, excluded.best_survival_seconds),
                    total_distance_meters = MAX(user_stats.total_distance_meters, excluded.total_distance_meters),
                    total_calories = MAX(user_stats.total_calories, excluded.total_calories),
                    fitness_unlocked = MAX(user_stats.fitness_unlocked, excluded.fitness_unlocked),
-                   fitness_enabled = CASE WHEN ? = 1 THEN excluded.fitness_enabled ELSE user_stats.fitness_enabled END,
+                   fitness_enabled = CASE WHEN ? = 1 AND MAX(user_stats.fitness_unlocked, excluded.fitness_unlocked) = 1 THEN excluded.fitness_enabled ELSE user_stats.fitness_enabled END,
                    updated_at = excluded.updated_at",
             )
             .bind(&[
                 JsValue::from_str(&user.id),
                 JsValue::from_f64(in_matches),
-                JsValue::from_f64(in_wins),
+                JsValue::from_f64(safe_wins),
                 JsValue::from_f64(in_best),
                 JsValue::from_f64(in_dist),
                 JsValue::from_f64(in_cal),
                 JsValue::from_f64(in_unlocked),
-                JsValue::from_f64(if has_enabled { in_enabled } else { 0.0 }),
+                JsValue::from_f64(safe_initial_enabled),
                 JsValue::from_f64(now as f64),
                 JsValue::from_f64(if has_enabled { 1.0 } else { 0.0 }),
             ])?,

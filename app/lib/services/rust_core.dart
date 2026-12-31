@@ -86,6 +86,10 @@ class RustCore {
       );
     } catch (_) {
       _lib = null;
+      _alloc = null;
+      _free = null;
+      _filterGps = null;
+      _processVoice = null;
     }
   }
 

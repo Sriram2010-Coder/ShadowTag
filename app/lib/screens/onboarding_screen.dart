@@ -74,7 +74,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               onSurface: ShadowTheme.textPrimary,
             ),
             dialogTheme: DialogThemeData(
-              backgroundColor: ShadowTheme.surface,
+              backgroundColor: ShadowTheme.modalSurface,
             ),
           ),
           child: child!,
@@ -133,7 +133,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     final signedIn = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: ShadowTheme.surface,
+      backgroundColor: ShadowTheme.modalSurface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),

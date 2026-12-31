@@ -4,10 +4,25 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.AdvertiseCallback
+import android.bluetooth.le.AdvertiseData
+import android.bluetooth.le.AdvertiseSettings
+import android.bluetooth.le.BluetoothLeAdvertiser
+import android.bluetooth.le.BluetoothLeScanner
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelUuid
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import java.nio.charset.StandardCharsets
+import java.util.UUID
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
@@ -46,6 +61,8 @@ class MainActivity : FlutterActivity() {
     private val updaterChannelName = "com.shadowtag.app/updater"
     private val displayChannelName = "com.shadowtag.app/display"
     private val iconChannelName = "com.shadowtag.app/icon"
+    private val bleChannelName = "com.shadowtag.app/ble"
+    private val bleServiceUuid = ParcelUuid(UUID.fromString("0000F57A-0000-1000-8000-00805F9B34FB"))
     private val notifChannelId = "shadowtag_tag_code"
     private val notifId = 4201
     private val reqPostNotif = 4202
@@ -53,6 +70,11 @@ class MainActivity : FlutterActivity() {
 
     private var pendingHcPermResult: MethodChannel.Result? = null
     private var fitnessChannel: MethodChannel? = null
+    private var bleAdvertiser: BluetoothLeAdvertiser? = null
+    private var bleAdvertiseCallback: AdvertiseCallback? = null
+    private var bleScanner: BluetoothLeScanner? = null
+    private var bleScanCallback: ScanCallback? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pendingNotification: Triple<String, String, ByteArray?>? = null
 
@@ -67,6 +89,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        stopBleAdvertising()
+        stopBleScan()
         activityScope.cancel()
         val pending = pendingHcPermResult
         pendingHcPermResult = null
@@ -370,27 +394,61 @@ class MainActivity : FlutterActivity() {
                             }
                             val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
                             val srcFile = File(path)
-                            val targetFile = File(updatesDir, "shadowtag_update.apk")
-                            val sameFile = try {
-                                srcFile.canonicalFile == targetFile.canonicalFile
+                            val cacheRoot = cacheDir.canonicalFile.path + File.separator
+                            val srcCanonical = try {
+                                srcFile.canonicalFile
                             } catch (_: Exception) {
-                                false
+                                result.error("INVALID_PATH", "Invalid APK path", null)
+                                return@setMethodCallHandler
                             }
-                            if (!sameFile) {
-                                srcFile.copyTo(targetFile, overwrite = true)
+                            if (!srcCanonical.path.startsWith(cacheRoot) ||
+                                !srcCanonical.name.endsWith(".apk", ignoreCase = true)
+                            ) {
+                                result.error("INVALID_PATH", "APK must reside inside app cache", null)
+                                return@setMethodCallHandler
                             }
-                            val uri = FileProvider.getUriForFile(
-                                this,
-                                "$packageName.fileprovider",
-                                targetFile
-                            )
-                            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(uri, "application/vnd.android.package-archive")
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            val targetFile = File(updatesDir, "shadowtag_update.apk")
+                            activityScope.launch {
+                                try {
+                                    if (!srcFile.exists()) {
+                                        withContext(Dispatchers.Main) {
+                                            if (!isFinishing && !isDestroyed) {
+                                                result.error("INSTALL_FAILED", "APK file not found", null)
+                                            }
+                                        }
+                                        return@launch
+                                    }
+                                    val sameFile = try {
+                                        srcFile.canonicalFile == targetFile.canonicalFile
+                                    } catch (_: Exception) {
+                                        false
+                                    }
+                                    if (!sameFile) {
+                                        srcFile.copyTo(targetFile, overwrite = true)
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        if (isFinishing || isDestroyed) return@withContext
+                                        val uri = FileProvider.getUriForFile(
+                                            this@MainActivity,
+                                            "$packageName.fileprovider",
+                                            targetFile
+                                        )
+                                        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(uri, "application/vnd.android.package-archive")
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        startActivity(installIntent)
+                                        result.success(true)
+                                    }
+                                } catch (e: Exception) {
+                                    withContext(Dispatchers.Main) {
+                                        if (!isFinishing && !isDestroyed) {
+                                            result.error("INSTALL_FAILED", e.message ?: e.javaClass.simpleName, null)
+                                        }
+                                    }
+                                }
                             }
-                            startActivity(installIntent)
-                            result.success(true)
                         } catch (e: Exception) {
                             result.error("INSTALL_FAILED", e.message ?: e.javaClass.simpleName, null)
                         }
@@ -426,17 +484,24 @@ class MainActivity : FlutterActivity() {
                     val chosen = if (allIds.contains(logoId)) logoId else "13"
                     try {
                         val pm = packageManager
-                        for (id in allIds) {
-                            val state = if (id == chosen) {
-                                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                            } else {
-                                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                            }
+                        val chosenComp = ComponentName(this, "$packageName.LogoAlias$chosen")
+                        if (pm.getComponentEnabledSetting(chosenComp) != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
                             pm.setComponentEnabledSetting(
-                                ComponentName(this, "$packageName.LogoAlias$id"),
-                                state,
+                                chosenComp,
+                                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                                 PackageManager.DONT_KILL_APP
                             )
+                        }
+                        for (id in allIds) {
+                            if (id == chosen) continue
+                            val comp = ComponentName(this, "$packageName.LogoAlias$id")
+                            if (pm.getComponentEnabledSetting(comp) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+                                pm.setComponentEnabledSetting(
+                                    comp,
+                                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                                    PackageManager.DONT_KILL_APP
+                                )
+                            }
                         }
                         result.success(true)
                     } catch (_: Throwable) {
@@ -446,6 +511,152 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, bleChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "startAdvertising" -> {
+                        val roomCode = call.argument<String>("roomCode") ?: ""
+                        result.success(startBleAdvertising(roomCode))
+                    }
+                    "stopAdvertising" -> {
+                        stopBleAdvertising()
+                        result.success(true)
+                    }
+                    "scanNearby" -> {
+                        val roomCode = call.argument<String>("roomCode") ?: ""
+                        val timeoutMs = (call.argument<Number>("timeoutMs") ?: 3000).toLong().coerceIn(1000L, 6000L)
+                        scanBleNearby(roomCode, timeoutMs, result)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun hasBlePermissions(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun roomBleBytes(roomCode: String): ByteArray {
+        val clean = roomCode.trim().uppercase().take(6)
+        return clean.toByteArray(StandardCharsets.US_ASCII)
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun startBleAdvertising(roomCode: String): Boolean {
+        if (roomCode.isBlank() || !hasBlePermissions()) return false
+        return try {
+            stopBleAdvertising()
+            val bm = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return false
+            val adapter = bm.adapter ?: return false
+            if (!adapter.isEnabled) return false
+            val advertiser = adapter.bluetoothLeAdvertiser ?: return false
+            val settings = AdvertiseSettings.Builder()
+                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
+                .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
+                .setConnectable(false)
+                .build()
+            val data = AdvertiseData.Builder()
+                .addServiceUuid(bleServiceUuid)
+                .addServiceData(bleServiceUuid, roomBleBytes(roomCode))
+                .setIncludeDeviceName(false)
+                .build()
+            val cb = object : AdvertiseCallback() {}
+            bleAdvertiser = advertiser
+            bleAdvertiseCallback = cb
+            advertiser.startAdvertising(settings, data, cb)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun stopBleAdvertising() {
+        try {
+            val cb = bleAdvertiseCallback
+            val adv = bleAdvertiser
+            bleAdvertiseCallback = null
+            bleAdvertiser = null
+            if (cb != null && adv != null && hasBlePermissions()) {
+                adv.stopAdvertising(cb)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun stopBleScan() {
+        try {
+            val cb = bleScanCallback
+            val sc = bleScanner
+            bleScanCallback = null
+            bleScanner = null
+            if (cb != null && sc != null && hasBlePermissions()) {
+                sc.stopScan(cb)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun scanBleNearby(roomCode: String, timeoutMs: Long, result: MethodChannel.Result) {
+        if (roomCode.isBlank() || !hasBlePermissions()) {
+            result.success(mapOf("available" to false, "found" to false, "rssi" to -999))
+            return
+        }
+        try {
+            val bm = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            val adapter = bm?.adapter
+            if (adapter == null || !adapter.isEnabled) {
+                result.success(mapOf("available" to false, "found" to false, "rssi" to -999))
+                return
+            }
+            val scanner = adapter.bluetoothLeScanner
+            if (scanner == null) {
+                result.success(mapOf("available" to false, "found" to false, "rssi" to -999))
+                return
+            }
+            stopBleScan()
+            val targetBytes = roomBleBytes(roomCode)
+            var bestRssi = -999
+            var answered = false
+            val finish = {
+                if (!answered) {
+                    answered = true
+                    stopBleScan()
+                    // Arm's-reach threshold: >= -68 dBm (~2-4 meters).
+                    val found = bestRssi >= -68
+                    if (!isFinishing && !isDestroyed) {
+                        result.success(mapOf("available" to true, "found" to found, "rssi" to bestRssi))
+                    }
+                }
+            }
+            val cb = object : ScanCallback() {
+                override fun onScanResult(callbackType: Int, scanResult: ScanResult?) {
+                    val data = scanResult?.scanRecord?.getServiceData(bleServiceUuid) ?: return
+                    if (!data.contentEquals(targetBytes)) return
+                    if (scanResult.rssi > bestRssi) {
+                        bestRssi = scanResult.rssi
+                        if (bestRssi >= -68) {
+                            mainHandler.post(finish)
+                        }
+                    }
+                }
+            }
+            val filter = ScanFilter.Builder().setServiceUuid(bleServiceUuid).build()
+            val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+            bleScanner = scanner
+            bleScanCallback = cb
+            scanner.startScan(listOf(filter), settings, cb)
+            mainHandler.postDelayed(finish, timeoutMs)
+        } catch (_: Throwable) {
+            result.success(mapOf("available" to false, "found" to false, "rssi" to -999))
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -473,13 +684,13 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == reqPostNotif &&
-            grantResults.isNotEmpty() &&
-            grantResults[0] == PackageManager.PERMISSION_GRANTED
-        ) {
+        if (requestCode == reqPostNotif) {
             val pending = pendingNotification
             pendingNotification = null
-            if (pending != null) {
+            if (grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED &&
+                pending != null
+            ) {
                 showLockScreenNotification(pending.first, pending.second, pending.third)
             }
         }
@@ -626,9 +837,13 @@ class MainActivity : FlutterActivity() {
                     )
                 }
                 client.insertRecords(records)
-                withContext(Dispatchers.Main) { result.success(true) }
+                withContext(Dispatchers.Main) {
+                    if (!isFinishing && !isDestroyed) result.success(true)
+                }
             } catch (_: Exception) {
-                withContext(Dispatchers.Main) { result.success(false) }
+                withContext(Dispatchers.Main) {
+                    if (!isFinishing && !isDestroyed) result.success(false)
+                }
             }
         }
     }

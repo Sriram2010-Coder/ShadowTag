@@ -42,7 +42,7 @@ class _SplashScreenState extends State<SplashScreen>
     super.initState();
     StatsService.getLogoId().then((id) {
       if (mounted) setState(() => _logoId = id);
-    });
+    }).catchError((_) {});
     _letterStyle = ShadowTheme.brandFont(
       size: 38,
       color: Colors.white,
@@ -113,47 +113,61 @@ class _SplashScreenState extends State<SplashScreen>
   Future<void> _enterHome() async {
     if (_navigated || !mounted) return;
     _navigated = true;
-    final done = await StatsService.isOnboardingComplete();
-    if (!mounted) return;
+    Widget next = const HomeScreen();
+    try {
+      final done = await StatsService.isOnboardingComplete();
+      if (!mounted) {
+        _navigated = false;
+        return;
+      }
 
-    Widget next = done ? const HomeScreen() : const OnboardingScreen();
-    if (done) {
-      final session = await StatsService.getActiveSession();
-      if (session != null && mounted) {
-        final controller = WorkerGameController(
-          workerBaseUrl: defaultWorkerWsUrl,
-          roomCode: session.roomCode,
-          playerId: session.playerId,
-          nickname: session.nickname,
-        );
-        final completer = Completer<bool>();
-        void onUpdate() {
-          final s = controller.state;
-          if (s != null && !completer.isCompleted) {
-            completer.complete(
-              s.phase == RoomPhase.headStart || s.phase == RoomPhase.active,
-            );
+      next = done ? const HomeScreen() : const OnboardingScreen();
+      if (done) {
+        final session = await StatsService.getActiveSession();
+        if (session != null && mounted) {
+          final controller = WorkerGameController(
+            workerBaseUrl: defaultWorkerWsUrl,
+            roomCode: session.roomCode,
+            playerId: session.playerId,
+            nickname: session.nickname,
+          );
+          final completer = Completer<bool>();
+          void onUpdate() {
+            final s = controller.state;
+            if (s != null && !completer.isCompleted) {
+              completer.complete(
+                s.phase == RoomPhase.headStart || s.phase == RoomPhase.active,
+              );
+            }
+          }
+
+          controller.addListener(onUpdate);
+          onUpdate();
+          final active = await completer.future.timeout(
+            const Duration(seconds: 4),
+            onTimeout: () => false,
+          );
+          controller.removeListener(onUpdate);
+
+          if (active && mounted) {
+            next = MatchMapScreen(controller: controller);
+          } else {
+            final receivedDefinitiveState = controller.state != null;
+            controller.dispose();
+            if (mounted && receivedDefinitiveState) {
+              await StatsService.clearActiveSession();
+            }
           }
         }
-
-        controller.addListener(onUpdate);
-        onUpdate();
-        final active = await completer.future.timeout(
-          const Duration(seconds: 4),
-          onTimeout: () => false,
-        );
-        controller.removeListener(onUpdate);
-
-        if (active && mounted) {
-          next = MatchMapScreen(controller: controller);
-        } else {
-          controller.dispose();
-          await StatsService.clearActiveSession();
-        }
       }
+    } catch (_) {
+      next = const HomeScreen();
     }
 
-    if (!mounted) return;
+    if (!mounted) {
+      _navigated = false;
+      return;
+    }
     Navigator.of(context).pushReplacement(
       PageRouteBuilder<void>(
         transitionDuration: const Duration(milliseconds: 360),

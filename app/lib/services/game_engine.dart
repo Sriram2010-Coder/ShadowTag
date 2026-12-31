@@ -34,6 +34,10 @@ abstract class GameSessionController extends ChangeNotifier {
   Future<void> sendLocation(double lat, double lng, {HealthDetails? health});
   Future<void> tagSelf();
   Future<void> tagByCode(String code);
+  Future<void> claimTag({String? targetRunnerId, bool bleVerified = false});
+  Future<void> respondTagClaim({required String claimId, required String action});
+  Future<void> resolveTagClaim({required String claimId, required String decision});
+  Future<void> hostForceTag(String targetRunnerId);
   Future<void> useItem(TacticalItemType item);
   Future<void> endMatch();
   Future<void> playAgain();
@@ -175,9 +179,9 @@ class WorkerGameController extends GameSessionController {
       final channel = WebSocketChannel.connect(uri);
       _channel = channel;
 
-      // Await handshake completion so uncaught WebSocketChannelException cannot escape
-      // and queued actions are never flushed into an unopened socket buffer.
-      await channel.ready;
+      // Await handshake completion with a timeout so weak/half-open mobile
+      // connections don't hang indefinitely while _connecting stays true.
+      await channel.ready.timeout(const Duration(seconds: 10));
 
       if (_disposed || gen != _connGen) {
         _safeCloseChannel(channel);
@@ -477,6 +481,50 @@ class WorkerGameController extends GameSessionController {
   @override
   Future<void> tagByCode(String code) async {
     _send({'type': 'tag_by_code', 'tagCode': code.trim()});
+  }
+
+  @override
+  Future<void> claimTag({
+    String? targetRunnerId,
+    bool bleVerified = false,
+  }) async {
+    _send({
+      'type': 'claim_tag',
+      if (targetRunnerId != null) 'targetRunnerId': targetRunnerId,
+      'bleVerified': bleVerified,
+    });
+  }
+
+  @override
+  Future<void> respondTagClaim({
+    required String claimId,
+    required String action,
+  }) async {
+    _send({
+      'type': 'respond_tag_claim',
+      'claimId': claimId,
+      'action': action,
+    });
+  }
+
+  @override
+  Future<void> resolveTagClaim({
+    required String claimId,
+    required String decision,
+  }) async {
+    _send({
+      'type': 'resolve_tag_claim',
+      'claimId': claimId,
+      'decision': decision,
+    });
+  }
+
+  @override
+  Future<void> hostForceTag(String targetRunnerId) async {
+    _send({
+      'type': 'host_force_tag',
+      'targetRunnerId': targetRunnerId,
+    });
   }
 
   @override

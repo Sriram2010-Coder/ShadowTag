@@ -174,7 +174,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
   void _showTacticalItemsHelp() {
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: ShadowTheme.surface,
+      backgroundColor: ShadowTheme.modalSurface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
@@ -260,7 +260,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
   Future<void> _pickModeSheet(MatchConfig cfg) async {
     final chosen = await showModalBottomSheet<GameMode>(
       context: context,
-      backgroundColor: ShadowTheme.surface,
+      backgroundColor: ShadowTheme.modalSurface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
@@ -437,7 +437,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                             backgroundColor: ShadowTheme.signalRed,
                             disabledBackgroundColor:
                                 ShadowTheme.surfaceElevated,
-                            foregroundColor: Colors.white,
+                            foregroundColor: ShadowTheme.onAccent,
                             disabledForegroundColor: ShadowTheme.textSecondary,
                             padding: const EdgeInsets.symmetric(vertical: 17),
                             shape: RoundedRectangleBorder(
@@ -852,7 +852,8 @@ class _LobbyScreenState extends State<LobbyScreen> {
                   Text(
                     () {
                       final total = state.players.length;
-                      if (total <= 1) return '1 ready · Random on start';
+                      if (total == 0) return 'Waiting for players…';
+                      if (total < 3) return '$total ready · Need ${3 - total} more';
                       final h = (total / 5).ceil();
                       final r = total - h;
                       return '$total ready · $h ${h == 1 ? "Hunter" : "Hunters"} · $r ${r == 1 ? "Runner" : "Runners"}';
@@ -879,7 +880,8 @@ class _LobbyScreenState extends State<LobbyScreen> {
                           backgroundColor: ShadowTheme.surfaceElevated,
                           child: Text(
                             state.players[i].nickname.isNotEmpty
-                                ? state.players[i].nickname[0].toUpperCase()
+                                ? state.players[i].nickname.characters.first
+                                    .toUpperCase()
                                 : '?',
                             style: const TextStyle(fontWeight: FontWeight.w900),
                           ),

@@ -44,24 +44,18 @@ pub fn haversine_distance_meters(a: LatLng, b: LatLng) -> f64 {
 }
 
 fn unwrap_lng(lng: f64, ref_lng: f64) -> f64 {
-    let mut delta = lng - ref_lng;
-    while delta > 180.0 {
-        delta -= 360.0;
+    if !lng.is_finite() || !ref_lng.is_finite() {
+        return 0.0;
     }
-    while delta < -180.0 {
-        delta += 360.0;
-    }
+    let delta = ((lng - ref_lng + 180.0).rem_euclid(360.0)) - 180.0;
     ref_lng + delta
 }
 
-pub fn normalize_lng(mut lng: f64) -> f64 {
-    while lng > 180.0 {
-        lng -= 360.0;
+pub fn normalize_lng(lng: f64) -> f64 {
+    if !lng.is_finite() {
+        return 0.0;
     }
-    while lng < -180.0 {
-        lng += 360.0;
-    }
-    lng
+    ((lng + 180.0).rem_euclid(360.0)) - 180.0
 }
 
 /// Ray-casting check with antimeridian unwrapping.

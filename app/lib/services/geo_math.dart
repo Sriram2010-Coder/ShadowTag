@@ -4,14 +4,14 @@ const double _earthRadiusMeters = 6371000.0;
 
 double _toRad(double deg) => deg * math.pi / 180.0;
 
+double _normalizeLng(double lng) {
+  if (!lng.isFinite) return 0.0;
+  return (((lng + 180.0) % 360.0) + 360.0) % 360.0 - 180.0;
+}
+
 double _unwrapLng(double lng, double refLng) {
-  var delta = lng - refLng;
-  while (delta > 180.0) {
-    delta -= 360.0;
-  }
-  while (delta < -180.0) {
-    delta += 360.0;
-  }
+  if (!lng.isFinite || !refLng.isFinite) return 0.0;
+  final delta = (((lng - refLng + 180.0) % 360.0) + 360.0) % 360.0 - 180.0;
   return refLng + delta;
 }
 
@@ -38,13 +38,7 @@ double haversineMeters(double lat1, double lng1, double lat2, double lng2) {
   final cosLat = math.cos(_toRad(lat)).abs().clamp(1e-6, 1.0);
   final dLng = eastMeters / (_earthRadiusMeters * cosLat);
   final nextLat = (lat + dLat * 180.0 / math.pi).clamp(-90.0, 90.0);
-  var nextLng = lng + dLng * 180.0 / math.pi;
-  while (nextLng > 180.0) {
-    nextLng -= 360.0;
-  }
-  while (nextLng < -180.0) {
-    nextLng += 360.0;
-  }
+  final nextLng = _normalizeLng(lng + dLng * 180.0 / math.pi);
   return (nextLat, nextLng);
 }
 
@@ -91,19 +85,10 @@ List<(double lat, double lng)> scalePolygon(
   final cLng = sumLng / polygon.length;
   return [
     for (final p in polygon)
-      () {
-        var outLng = cLng + (_unwrapLng(p.$2, refLng) - cLng) * clamped;
-        while (outLng > 180.0) {
-          outLng -= 360.0;
-        }
-        while (outLng < -180.0) {
-          outLng += 360.0;
-        }
-        return (
-          (cLat + (p.$1 - cLat) * clamped).clamp(-90.0, 90.0),
-          outLng,
-        );
-      }(),
+      (
+        (cLat + (p.$1 - cLat) * clamped).clamp(-90.0, 90.0),
+        _normalizeLng(cLng + (_unwrapLng(p.$2, refLng) - cLng) * clamped),
+      ),
   ];
 }
 
@@ -111,6 +96,7 @@ List<(double lat, double lng)> scalePolygon(
 (double lat, double lng) polygonCentroid(
   List<(double lat, double lng)> polygon,
 ) {
+  if (polygon.isEmpty) return (0.0, 0.0);
   final refLng = polygon[0].$2;
   var sumLat = 0.0;
   var sumLng = 0.0;
@@ -118,12 +104,8 @@ List<(double lat, double lng)> scalePolygon(
     sumLat += p.$1;
     sumLng += _unwrapLng(p.$2, refLng);
   }
-  var outLng = sumLng / polygon.length;
-  while (outLng > 180.0) {
-    outLng -= 360.0;
-  }
-  while (outLng < -180.0) {
-    outLng += 360.0;
-  }
-  return ((sumLat / polygon.length).clamp(-90.0, 90.0), outLng);
+  return (
+    (sumLat / polygon.length).clamp(-90.0, 90.0),
+    _normalizeLng(sumLng / polygon.length),
+  );
 }

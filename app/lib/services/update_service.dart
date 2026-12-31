@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -13,6 +14,8 @@ class AppReleaseInfo {
   final String notes;
   final String htmlUrl;
   final String? apkDownloadUrl;
+  final String? apkAssetName;
+  final String? sha256SumsUrl;
   final int? apkSizeBytes;
 
   String get versionTag => tagName;
@@ -23,6 +26,8 @@ class AppReleaseInfo {
     required this.notes,
     required this.htmlUrl,
     this.apkDownloadUrl,
+    this.apkAssetName,
+    this.sha256SumsUrl,
     this.apkSizeBytes,
   });
 }
@@ -104,6 +109,25 @@ class UpdateService {
     // Equal numeric core: stable (null pre) beats prerelease.
     if (lPre == null && cPre != null) return true;
     if (lPre != null && cPre == null) return false;
+    if (lPre != null && cPre != null) {
+      final lParts = lPre.split('.');
+      final cParts = cPre.split('.');
+      final preLen = lParts.length > cParts.length ? lParts.length : cParts.length;
+      for (var i = 0; i < preLen; i++) {
+        if (i >= lParts.length) return false;
+        if (i >= cParts.length) return true;
+        final lp = lParts[i];
+        final cp = cParts[i];
+        final ln = int.tryParse(lp);
+        final cn = int.tryParse(cp);
+        if (ln != null && cn != null) {
+          if (ln != cn) return ln > cn;
+        } else {
+          final cmp = lp.compareTo(cp);
+          if (cmp != 0) return cmp > 0;
+        }
+      }
+    }
     // Equal numeric core & prerelease: a new trailing emoji marks a newer 2.0.0 drop.
     if (lSuffix.isNotEmpty && lSuffix != cSuffix) return true;
     return false;
@@ -147,11 +171,20 @@ class UpdateService {
       req.headers.set('User-Agent', safeUserAgent);
       final resp = await req.close().timeout(const Duration(seconds: 8));
       await resp.drain<void>();
+      if (resp.statusCode < 300 || resp.statusCode >= 400) {
+        return null;
+      }
       final location = resp.headers.value(HttpHeaders.locationHeader);
       if (location == null || !location.contains('/releases/tag/')) {
         return null;
       }
-      final encodedTag = location.split('/releases/tag/').last.split('?').first;
+      final encodedTag = location
+          .split('/releases/tag/')
+          .last
+          .split('?')
+          .first
+          .split('#')
+          .first;
       final tag = Uri.decodeComponent(encodedTag);
       if (tag.isEmpty || !isNewerVersion(tag, appVersionLabel)) {
         return null;
@@ -209,11 +242,13 @@ class UpdateService {
       }
 
       String? apkUrl;
+      String? apkName;
+      String? sumsUrl;
       int? apkSize;
       final assets = json['assets'];
       if (assets is List) {
-        final apkAssets = assets
-            .whereType<Map<String, dynamic>>()
+        final maps = assets.whereType<Map<String, dynamic>>().toList();
+        final apkAssets = maps
             .where((a) => (a['name'] as String? ?? '').toLowerCase().endsWith('.apk'))
             .toList();
         Map<String, dynamic>? picked;
@@ -228,9 +263,24 @@ class UpdateService {
         final candidateUrl = picked?['browser_download_url'] as String?;
         if (candidateUrl != null && _isAllowedDownloadUrl(candidateUrl)) {
           apkUrl = candidateUrl;
+          apkName = picked?['name'] as String?;
           apkSize = (picked?['size'] as num?)?.toInt();
         }
+        for (final a in maps) {
+          final n = (a['name'] as String? ?? '').toUpperCase();
+          if (n == 'SHA256SUMS.TXT') {
+            final u = a['browser_download_url'] as String?;
+            if (u != null && _isAllowedDownloadUrl(u)) sumsUrl = u;
+            break;
+          }
+        }
       }
+
+      final rawHtmlUrl = (json['html_url'] as String?) ??
+          'https://github.com/$githubRepoSlug/releases';
+      final safeHtmlUrl = _isAllowedDownloadUrl(rawHtmlUrl)
+          ? rawHtmlUrl
+          : 'https://github.com/$githubRepoSlug/releases';
 
       return AppReleaseInfo(
         tagName: tag,
@@ -238,9 +288,10 @@ class UpdateService {
             ? (json['name'] as String).trim()
             : 'ShadowTag $tag',
         notes: (json['body'] as String? ?? '').trim(),
-        htmlUrl: (json['html_url'] as String?) ??
-            'https://github.com/$githubRepoSlug/releases',
+        htmlUrl: safeHtmlUrl,
         apkDownloadUrl: apkUrl,
+        apkAssetName: apkName,
+        sha256SumsUrl: sumsUrl,
         apkSizeBytes: apkSize,
       );
     } on TimeoutException {
@@ -326,18 +377,41 @@ class UpdateService {
       // "Install unknown apps" permission (avoids re-downloading ~49 MB).
       final cachedMatchesTag = await tagFile.exists() &&
           (await tagFile.readAsString()).trim() == release.tagName;
-      final cachedSizeOk = await file.exists() &&
-          (release.apkSizeBytes == null ||
-              (await file.length()) == release.apkSizeBytes);
+      final cachedLen = await file.exists() ? await file.length() : 0;
+      final cachedSizeOk = cachedLen > 0 &&
+          (release.apkSizeBytes == null || cachedLen == release.apkSizeBytes);
 
       if (!(cachedMatchesTag && cachedSizeOk)) {
-        final req = await client
-            .getUrl(Uri.parse(url))
-            .timeout(const Duration(seconds: 30));
-        req.followRedirects = true;
-        req.maxRedirects = 10;
-        req.headers.set('User-Agent', safeUserAgent);
-        final resp = await req.close().timeout(const Duration(seconds: 30));
+        var currentUri = Uri.parse(url);
+        HttpClientResponse? resp;
+        for (var hop = 0; hop <= 10; hop++) {
+          if (!_isAllowedDownloadUrl(currentUri.toString())) {
+            lastError = 'Download blocked: untrusted redirect host.';
+            return false;
+          }
+          final req = await client
+              .getUrl(currentUri)
+              .timeout(const Duration(seconds: 30));
+          req.followRedirects = false;
+          req.headers.set('User-Agent', safeUserAgent);
+          final r = await req.close().timeout(const Duration(seconds: 30));
+          if (r.statusCode >= 300 && r.statusCode < 400) {
+            await r.drain<void>();
+            final loc = r.headers.value(HttpHeaders.locationHeader);
+            if (loc == null || loc.isEmpty) {
+              lastError = 'Download redirect missing location.';
+              return false;
+            }
+            currentUri = currentUri.resolve(loc);
+            continue;
+          }
+          resp = r;
+          break;
+        }
+        if (resp == null) {
+          lastError = 'Too many download redirects.';
+          return false;
+        }
         if (resp.statusCode < 200 || resp.statusCode >= 300) {
           lastError = 'Download failed (HTTP ${resp.statusCode}).';
           return false;
@@ -369,6 +443,18 @@ class UpdateService {
         if (total > 0 && received < total) {
           lastError = 'Download incomplete. Please retry.';
           return false;
+        }
+        if (release.sha256SumsUrl != null) {
+          final ok = await _verifyApkSha256(
+            client,
+            file,
+            release.sha256SumsUrl!,
+            release.apkAssetName,
+          );
+          if (!ok) {
+            lastError = 'APK checksum verification failed. Please retry.';
+            return false;
+          }
         }
         await tagFile.writeAsString(release.tagName, flush: true);
       } else {
@@ -411,7 +497,7 @@ class UpdateService {
       _activeFuture = null;
       downloadState.value = downloadState.value.copyWith(
         isDownloading: false,
-        progress: succeeded ? 1.0 : 0,
+        progress: (succeeded || keepFile) ? 1.0 : 0,
         error: succeeded ? null : lastError,
         clearError: succeeded,
       );
@@ -427,7 +513,66 @@ class UpdateService {
     return _activeFuture!;
   }
 
+  static Future<bool> _verifyApkSha256(
+    HttpClient client,
+    File apkFile,
+    String sumsUrl,
+    String? assetName,
+  ) async {
+    try {
+      var currentUri = Uri.parse(sumsUrl);
+      HttpClientResponse? resp;
+      for (var hop = 0; hop <= 5; hop++) {
+        if (!_isAllowedDownloadUrl(currentUri.toString())) return false;
+        final req = await client
+            .getUrl(currentUri)
+            .timeout(const Duration(seconds: 10));
+        req.followRedirects = false;
+        req.headers.set('User-Agent', safeUserAgent);
+        final r = await req.close().timeout(const Duration(seconds: 10));
+        if (r.statusCode >= 300 && r.statusCode < 400) {
+          await r.drain<void>();
+          final loc = r.headers.value(HttpHeaders.locationHeader);
+          if (loc == null || loc.isEmpty) return false;
+          currentUri = currentUri.resolve(loc);
+          continue;
+        }
+        resp = r;
+        break;
+      }
+      if (resp == null || resp.statusCode < 200 || resp.statusCode >= 300) {
+        return true; // Do not block update if optional checksums file is unavailable.
+      }
+      final body = await resp
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 10));
+      String? expected;
+      for (final line in body.split('\n')) {
+        final parts = line.trim().split(RegExp(r'\s+'));
+        if (parts.length >= 2 && RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(parts[0])) {
+          final fileName = parts[1].replaceFirst(RegExp(r'^\*'), '');
+          if (assetName == null ||
+              fileName.toLowerCase() == assetName.toLowerCase() ||
+              fileName.toLowerCase().endsWith('.apk')) {
+            expected = parts[0].toLowerCase();
+            if (assetName != null &&
+                fileName.toLowerCase() == assetName.toLowerCase()) {
+              break;
+            }
+          }
+        }
+      }
+      if (expected == null) return true;
+      final digest = await sha256.bind(apkFile.openRead()).first;
+      return digest.toString().toLowerCase() == expected;
+    } catch (_) {
+      return true;
+    }
+  }
+
   static Future<void> openReleasePage(String url) async {
+    if (!_isAllowedDownloadUrl(url)) return;
     try {
       await _fitnessChannel.invokeMethod<bool>('openUrl', {'url': url});
     } catch (_) {}
@@ -435,6 +580,7 @@ class UpdateService {
 
   /// Deletes any leftover downloaded update APK after an update or restart.
   static Future<void> cleanupDownloadedUpdate() async {
+    if (_downloading) return;
     try {
       await _channel.invokeMethod<bool>('cleanupUpdateApk');
     } catch (_) {}
@@ -455,10 +601,12 @@ class UpdateService {
   /// Clears all cached/temporary files (old APKs, map tiles, audio temp clips)
   /// without touching saved stats, account tokens, or theme preferences.
   static Future<void> clearAllCachedFiles() async {
-    try {
-      await _channel.invokeMethod<bool>('clearAllCache');
-    } catch (_) {}
-    await cleanupDownloadedUpdate();
+    if (!_downloading) {
+      try {
+        await _channel.invokeMethod<bool>('clearAllCache');
+      } catch (_) {}
+      await cleanupDownloadedUpdate();
+    }
     try {
       final tempDir = Directory.systemTemp;
       if (await tempDir.exists()) {

@@ -1,4 +1,3 @@
-import java.io.FileInputStream
 import java.util.Properties
 
 plugins {
@@ -10,7 +9,7 @@ plugins {
 val keystorePropertiesFile = rootProject.file("key.properties")
 val keystoreProperties = Properties()
 if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
 
 val envKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
@@ -67,18 +66,33 @@ android {
                 keyPassword = envKeyPassword
             }
         } else if (hasFileSigning) {
-            create("release") {
-                keyAlias = keystoreProperties.getProperty("keyAlias")
-                keyPassword = keystoreProperties.getProperty("keyPassword")
-                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile").removePrefix("../"))
-                storePassword = keystoreProperties.getProperty("storePassword")
+            val alias = keystoreProperties.getProperty("keyAlias")?.trim()
+            val kPass = keystoreProperties.getProperty("keyPassword")
+            val sPath = keystoreProperties.getProperty("storeFile")?.trim()
+            val sPass = keystoreProperties.getProperty("storePassword")
+            if (!alias.isNullOrEmpty() && !kPass.isNullOrEmpty() && !sPath.isNullOrEmpty() && !sPass.isNullOrEmpty()) {
+                create("release") {
+                    keyAlias = alias
+                    keyPassword = kPass
+                    storeFile = if (sPath.startsWith("/")) file(sPath) else rootProject.file(sPath.removePrefix("../"))
+                    storePassword = sPass
+                }
             }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            val releaseSigning = signingConfigs.findByName("release")
+            val isReleaseTask = gradle.startParameter.taskNames.any {
+                it.contains("Release", ignoreCase = true)
+            }
+            if (releaseSigning == null && isReleaseTask) {
+                throw GradleException(
+                    "Missing release signing config. Provide ANDROID_KEYSTORE_* env vars or key.properties."
+                )
+            }
+            signingConfig = releaseSigning ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

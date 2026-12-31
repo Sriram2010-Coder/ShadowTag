@@ -412,6 +412,52 @@ class RadioMessage {
   }
 }
 
+class PendingTagClaim {
+  final String claimId;
+  final String hunterId;
+  final String hunterNickname;
+  final String runnerId;
+  final String runnerNickname;
+  final double distanceMeters;
+  final bool bleVerified;
+  final int createdAt;
+  final int expiresAt;
+  final bool disputed;
+  final int runnerDisputesUsed;
+
+  const PendingTagClaim({
+    required this.claimId,
+    required this.hunterId,
+    required this.hunterNickname,
+    required this.runnerId,
+    required this.runnerNickname,
+    required this.distanceMeters,
+    required this.bleVerified,
+    required this.createdAt,
+    required this.expiresAt,
+    required this.disputed,
+    required this.runnerDisputesUsed,
+  });
+
+  factory PendingTagClaim.fromJson(Map<String, dynamic> json) {
+    return PendingTagClaim(
+      claimId: json['claimId'] as String? ?? '',
+      hunterId: json['hunterId'] as String? ?? '',
+      hunterNickname: json['hunterNickname'] as String? ?? 'Hunter',
+      runnerId: json['runnerId'] as String? ?? '',
+      runnerNickname: json['runnerNickname'] as String? ?? 'Runner',
+      distanceMeters: json['distanceMeters'] is num
+          ? (json['distanceMeters'] as num).toDouble()
+          : 0.0,
+      bleVerified: json['bleVerified'] == true,
+      createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+      expiresAt: (json['expiresAt'] as num?)?.toInt() ?? 0,
+      disputed: json['disputed'] == true,
+      runnerDisputesUsed: (json['runnerDisputesUsed'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 class RoomState {
   final String roomCode;
   final RoomPhase phase;
@@ -429,6 +475,7 @@ class RoomState {
   final String? winner;
   final String? endedReason;
   final int? matchDurationSeconds;
+  final List<PendingTagClaim> pendingClaims;
 
   const RoomState({
     required this.roomCode,
@@ -447,6 +494,7 @@ class RoomState {
     this.winner,
     this.endedReason,
     this.matchDurationSeconds,
+    this.pendingClaims = const [],
   });
 
   factory RoomState.fromJson(Map<String, dynamic> json) {
@@ -491,6 +539,12 @@ class RoomState {
       winner: json['winner'] as String?,
       endedReason: json['endedReason'] as String?,
       matchDurationSeconds: (json['matchDurationSeconds'] as num?)?.toInt(),
+      pendingClaims: (json['pendingClaims'] is List
+              ? json['pendingClaims'] as List<dynamic>
+              : const <dynamic>[])
+          .whereType<Map<String, dynamic>>()
+          .map(PendingTagClaim.fromJson)
+          .toList(),
     );
   }
 }

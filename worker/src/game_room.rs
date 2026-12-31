@@ -66,6 +66,10 @@ impl DurableObject for GameRoom {
             return Response::error("Expected WebSocket upgrade", 426);
         }
 
+        if self.state.get_websockets().len() >= MAX_PLAYERS_PER_ROOM + 10 {
+            return Response::error("Room is full", 503);
+        }
+
         self.ensure_state(Some(&room_code)).await?;
 
         let pair = WebSocketPair::new()?;
@@ -90,6 +94,10 @@ impl DurableObject for GameRoom {
         let WebSocketIncomingMessage::String(raw) = message else {
             return Ok(());
         };
+        if raw.len() > 560_000 {
+            self.send_error(&ws, "Message payload too large.");
+            return Ok(());
+        }
 
         let parsed: ClientMessage = match serde_json::from_str(&raw) {
             Ok(m) => m,
@@ -199,6 +207,44 @@ impl DurableObject for GameRoom {
                     return Ok(());
                 };
                 self.handle_tag_by_code(&ws, &mut st, &att_id, &tag_code, now)
+                    .await?;
+            }
+            ClientMessage::ClaimTag {
+                target_runner_id,
+                ble_verified,
+            } => {
+                let Some(att_id) = attachment_id(&attachment) else {
+                    return Ok(());
+                };
+                self.handle_claim_tag(
+                    &ws,
+                    &mut st,
+                    &att_id,
+                    target_runner_id,
+                    ble_verified.unwrap_or(false),
+                    now,
+                )
+                .await?;
+            }
+            ClientMessage::RespondTagClaim { claim_id, action } => {
+                let Some(att_id) = attachment_id(&attachment) else {
+                    return Ok(());
+                };
+                self.handle_respond_tag_claim(&ws, &mut st, &att_id, &claim_id, &action, now)
+                    .await?;
+            }
+            ClientMessage::ResolveTagClaim { claim_id, decision } => {
+                let Some(att_id) = attachment_id(&attachment) else {
+                    return Ok(());
+                };
+                self.handle_resolve_tag_claim(&ws, &mut st, &att_id, &claim_id, &decision, now)
+                    .await?;
+            }
+            ClientMessage::HostForceTag { target_runner_id } => {
+                let Some(att_id) = attachment_id(&attachment) else {
+                    return Ok(());
+                };
+                self.handle_host_force_tag(&ws, &mut st, &att_id, &target_runner_id, now)
                     .await?;
             }
             ClientMessage::UseItem { item } => {
@@ -362,12 +408,42 @@ impl DurableObject for GameRoom {
             }
         }
 
-        // 5. Clear expired developer reveal windows
+        // 5. Clear expired developer reveal & contested ping windows
         for player in st.players.values_mut() {
             if player.dev_reveal_until.is_some_and(|until| now >= until) {
                 player.dev_reveal_until = None;
                 changed = true;
             }
+            if player.contested_ping_until.is_some_and(|until| now >= until) {
+                player.contested_ping_until = None;
+                changed = true;
+            }
+        }
+
+        // 5b. Resolve expired pending tag claims (Hybrid 3-Tier Tag System)
+        let expired_claims: Vec<crate::types::PendingTagClaim> = st
+            .pending_claims
+            .values()
+            .filter(|c| now >= c.expires_at)
+            .cloned()
+            .collect();
+        for claim in expired_claims {
+            st.pending_claims.remove(&claim.runner_id);
+            let runner_disconnected = st
+                .players
+                .get(&claim.runner_id)
+                .is_some_and(|p| p.disconnected_at.is_some());
+            if !claim.disputed || runner_disconnected {
+                // Ignored (undisputed) or disconnected during claim -> auto-tag!
+                self.handle_tag_self(&mut st, &claim.runner_id, now).await?;
+                if st.phase == RoomPhase::Ended {
+                    return Response::ok("ok");
+                }
+                event_to_broadcast = Some("tag_claim_auto_tagged");
+            } else {
+                event_to_broadcast = event_to_broadcast.or(Some("tag_claim_expired"));
+            }
+            changed = true;
         }
 
         // 6. Prune players disconnected past grace period
@@ -393,17 +469,32 @@ impl DurableObject for GameRoom {
             }
         }
 
-        if matches!(st.phase, RoomPhase::HeadStart | RoomPhase::Active)
-            && count_active_runners(&st) == 0
-        {
-            self.end_match(
-                &mut st,
-                WinnerSide::Hunters,
-                "All runners left or were tagged!",
-                now,
-            )
-            .await?;
-            return Response::ok("ok");
+        if matches!(st.phase, RoomPhase::HeadStart | RoomPhase::Active) {
+            if count_active_runners(&st) == 0 {
+                self.end_match(
+                    &mut st,
+                    WinnerSide::Hunters,
+                    "All runners left or were tagged!",
+                    now,
+                )
+                .await?;
+                return Response::ok("ok");
+            }
+            let active_hunters = st
+                .players
+                .values()
+                .filter(|p| p.role == PlayerRole::Hunter && p.disconnected_at.is_none())
+                .count();
+            if active_hunters == 0 {
+                self.end_match(
+                    &mut st,
+                    WinnerSide::Runners,
+                    "All hunters disconnected!",
+                    now,
+                )
+                .await?;
+                return Response::ok("ok");
+            }
         }
 
         if changed {
@@ -455,6 +546,7 @@ impl GameRoom {
             winner: None,
             ended_reason: None,
             match_duration_seconds: None,
+            pending_claims: HashMap::new(),
         };
 
         self.state
@@ -554,6 +646,8 @@ impl GameRoom {
                 matched_at: None,
                 health_details: None,
                 items_remaining: ItemsRemaining::default(),
+                disputes_used: 0,
+                contested_ping_until: None,
             };
             attachment = PlayerAttachment {
                 id: player.id.clone(),
@@ -598,6 +692,7 @@ impl GameRoom {
         st.winner = None;
         st.ended_reason = None;
         st.match_duration_seconds = None;
+        st.pending_claims.clear();
 
         let mut ids: Vec<String> = st.players.keys().cloned().collect();
         for i in (1..ids.len()).rev() {
@@ -756,7 +851,7 @@ impl GameRoom {
     }
 
     async fn handle_tag_self(&self, st: &mut MatchState, player_id: &str, now: i64) -> Result<()> {
-        if !matches!(st.phase, RoomPhase::HeadStart | RoomPhase::Active) {
+        if st.phase != RoomPhase::Active {
             return Ok(());
         }
         let Some(player) = st.players.get_mut(player_id) else {
@@ -771,6 +866,8 @@ impl GameRoom {
         player.is_out_of_bounds_exposed = false;
         player.ghost_cloak_active = false;
         player.eliminated = true;
+        st.pending_claims.remove(player_id);
+        player.contested_ping_until = None;
         player.role = if st.config.mode == GameMode::Outbreak {
             PlayerRole::Hunter
         } else {
@@ -808,7 +905,7 @@ impl GameRoom {
         raw_code: &str,
         now: i64,
     ) -> Result<()> {
-        if !matches!(st.phase, RoomPhase::HeadStart | RoomPhase::Active) {
+        if st.phase != RoomPhase::Active {
             return Ok(());
         }
         if !st
@@ -861,28 +958,213 @@ impl GameRoom {
 
     async fn handle_dev_reveal(
         &self,
+        _ws: &WebSocket,
+        _st: &mut MatchState,
+        _player_id: &str,
+        _passcode: &str,
+        _now: i64,
+    ) -> Result<()> {
+        // Disabled in production builds for stealth integrity.
+        Ok(())
+    }
+
+    async fn handle_claim_tag(
+        &self,
         ws: &WebSocket,
         st: &mut MatchState,
-        player_id: &str,
-        passcode: &str,
+        hunter_id: &str,
+        target_runner_id: Option<String>,
+        ble_verified: bool,
         now: i64,
     ) -> Result<()> {
-        if passcode.trim() != "0811" {
+        if st.phase != RoomPhase::Active {
+            self.send_error(ws, "Tag claims are only available once the hunt starts.");
             return Ok(());
         }
-        let Some(player) = st.players.get_mut(player_id) else {
+        let Some(hunter) = st.players.get(hunter_id) else {
             return Ok(());
         };
-        player.dev_reveal_until = Some(now + 10_000);
-        let viewer_clone = player.clone();
+        if hunter.role != PlayerRole::Hunter {
+            self.send_error(ws, "Only Hunters can claim a tag.");
+            return Ok(());
+        }
+        let Some(h_pos) = hunter.last_position else {
+            self.send_error(ws, "Waiting for your GPS lock before claiming a tag.");
+            return Ok(());
+        };
+        let hunter_nick = hunter.nickname.clone();
+
+        // Pick requested runner (if valid) or closest active runner.
+        let mut best: Option<(String, String, f64)> = None;
+        for p in st.players.values() {
+            if p.role != PlayerRole::Runner || p.eliminated {
+                continue;
+            }
+            if let Some(ref tid) = target_runner_id {
+                if &p.id != tid {
+                    continue;
+                }
+            }
+            let Some(r_pos) = p.last_position else {
+                continue;
+            };
+            let d = haversine_distance_meters(
+                LatLng { lat: h_pos.lat, lng: h_pos.lng },
+                LatLng { lat: r_pos.lat, lng: r_pos.lng },
+            );
+            if best.as_ref().is_none_or(|b| d < b.2) {
+                best = Some((p.id.clone(), p.nickname.clone(), d));
+            }
+        }
+
+        let Some((runner_id, runner_nick, dist_m)) = best else {
+            self.send_error(ws, "No active Runner with GPS found nearby.");
+            return Ok(());
+        };
+
+        // Tier 2 (BLE + GPS <= 25m) or Tier 3 (GPS-only <= 15m).
+        let max_dist = if ble_verified { 25.0 } else { 15.0 };
+        if dist_m > max_dist {
+            self.send_error(
+                ws,
+                &format!(
+                    "Too far ({dist_m:.0} m away). Get within {max_dist:.0} m to claim a tag."
+                ),
+            );
+            return Ok(());
+        }
+
+        if st.pending_claims.contains_key(&runner_id) {
+            self.send_error(ws, "A tag claim is already active for that Runner.");
+            return Ok(());
+        }
+
+        let runner_disputes_used = st
+            .players
+            .get(&runner_id)
+            .map(|p| p.disputes_used)
+            .unwrap_or(0);
+        let claim_id = format!("clm-{now}-{}", random_u32());
+        let claim = crate::types::PendingTagClaim {
+            claim_id,
+            hunter_id: hunter_id.to_string(),
+            hunter_nickname: hunter_nick,
+            runner_id: runner_id.clone(),
+            runner_nickname: runner_nick,
+            distance_meters: dist_m,
+            ble_verified,
+            created_at: now,
+            expires_at: now + 15_000,
+            disputed: false,
+            runner_disputes_used,
+        };
+        st.pending_claims.insert(runner_id, claim);
         self.save_state(st).await?;
-
-        let _ = ws.send(&serde_json::json!({
-            "type": "room_state",
-            "data": build_client_room_view(&viewer_clone, st, now),
-        }));
-
+        self.broadcast_room_state(st, now, Some("tag_claim_created"));
         self.schedule_next_alarm(st).await
+    }
+
+    async fn handle_respond_tag_claim(
+        &self,
+        ws: &WebSocket,
+        st: &mut MatchState,
+        runner_id: &str,
+        claim_id: &str,
+        action: &str,
+        now: i64,
+    ) -> Result<()> {
+        let Some(claim) = st.pending_claims.get(runner_id).cloned() else {
+            return Ok(());
+        };
+        if claim.claim_id != claim_id {
+            return Ok(());
+        }
+
+        if action == "confirm" {
+            self.handle_tag_self(st, runner_id, now).await?;
+            return Ok(());
+        }
+
+        if action == "dispute" {
+            if claim.ble_verified {
+                self.send_error(
+                    ws,
+                    "Bluetooth arm's-reach tag cannot be disputed. Ask the Host to review.",
+                );
+                return Ok(());
+            }
+            let used = st
+                .players
+                .get(runner_id)
+                .map(|p| p.disputes_used)
+                .unwrap_or(0);
+            if used >= 1 {
+                // 2nd dispute attempt -> auto-tag immediately!
+                self.handle_tag_self(st, runner_id, now).await?;
+                return Ok(());
+            }
+            if let Some(p) = st.players.get_mut(runner_id) {
+                p.disputes_used = used + 1;
+                // 20-second live ping reveal penalty (no awkward photo needed!)
+                p.contested_ping_until = Some(now + 20_000);
+            }
+            if let Some(c) = st.pending_claims.get_mut(runner_id) {
+                c.disputed = true;
+                c.runner_disputes_used = used + 1;
+                c.expires_at = now + 20_000;
+            }
+            self.save_state(st).await?;
+            self.broadcast_room_state(st, now, Some("tag_claim_disputed"));
+            self.schedule_next_alarm(st).await?;
+        }
+        Ok(())
+    }
+
+    async fn handle_resolve_tag_claim(
+        &self,
+        ws: &WebSocket,
+        st: &mut MatchState,
+        actor_id: &str,
+        claim_id: &str,
+        decision: &str,
+        now: i64,
+    ) -> Result<()> {
+        if !st.players.get(actor_id).is_some_and(|p| p.is_host) {
+            self.send_error(ws, "Only the Host can resolve tag claims.");
+            return Ok(());
+        }
+        let target_runner = st
+            .pending_claims
+            .values()
+            .find(|c| c.claim_id == claim_id)
+            .map(|c| c.runner_id.clone());
+        let Some(runner_id) = target_runner else {
+            return Ok(());
+        };
+        if decision == "confirm" {
+            self.handle_tag_self(st, &runner_id, now).await?;
+        } else {
+            st.pending_claims.remove(&runner_id);
+            self.save_state(st).await?;
+            self.broadcast_room_state(st, now, Some("tag_claim_dismissed"));
+            self.schedule_next_alarm(st).await?;
+        }
+        Ok(())
+    }
+
+    async fn handle_host_force_tag(
+        &self,
+        ws: &WebSocket,
+        st: &mut MatchState,
+        actor_id: &str,
+        target_runner_id: &str,
+        now: i64,
+    ) -> Result<()> {
+        if !st.players.get(actor_id).is_some_and(|p| p.is_host) {
+            self.send_error(ws, "Only the Host can force-tag a Runner.");
+            return Ok(());
+        }
+        self.handle_tag_self(st, target_runner_id, now).await
     }
 
     async fn handle_use_item(
@@ -982,6 +1264,9 @@ impl GameRoom {
         duration_ms: Option<i64>,
         now: i64,
     ) {
+        if !matches!(st.phase, RoomPhase::HeadStart | RoomPhase::Active) {
+            return;
+        }
         let Some(sender) = st.players.get(sender_id) else {
             return;
         };
@@ -993,7 +1278,11 @@ impl GameRoom {
         let clean_text = text
             .map(|t| t.trim().chars().take(160).collect::<String>())
             .filter(|t| !t.is_empty());
-        let clean_audio = audio_base64.filter(|a| !a.is_empty() && a.len() <= 520_000);
+        let clean_audio = audio_base64.filter(|a| {
+            !a.is_empty()
+                && a.len() <= 520_000
+                && a.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
+        });
         if clean_text.is_none() && clean_audio.is_none() {
             return;
         }
@@ -1052,6 +1341,7 @@ impl GameRoom {
         st.next_zone_shrink_at = None;
         st.head_start_ends_at = None;
         st.round_ends_at = None;
+        st.pending_claims.clear();
 
         self.state.storage().delete_alarm().await?;
         self.save_state(st).await?;
@@ -1076,6 +1366,7 @@ impl GameRoom {
         st.winner = None;
         st.ended_reason = None;
         st.match_duration_seconds = None;
+        st.pending_claims.clear();
 
         for player in st.players.values_mut() {
             if player.role == PlayerRole::Spectator {
@@ -1092,6 +1383,8 @@ impl GameRoom {
             player.last_position = None;
             player.health_details = None;
             player.items_remaining = ItemsRemaining::default();
+            player.disputes_used = 0;
+            player.contested_ping_until = None;
             let clone = player.clone();
             self.sync_attachment_for_player(&clone);
         }
@@ -1240,6 +1533,9 @@ impl GameRoom {
             if let Some(t) = p.dev_reveal_until {
                 candidates.push(t);
             }
+            if let Some(t) = p.contested_ping_until {
+                candidates.push(t);
+            }
             if let Some(dc) = p.disconnected_at {
                 candidates.push(dc + DISCONNECT_GRACE_MS);
             }
@@ -1248,6 +1544,9 @@ impl GameRoom {
                     candidates.push(since + OUT_OF_BOUNDS_GRACE_MS);
                 }
             }
+        }
+        for c in st.pending_claims.values() {
+            candidates.push(c.expires_at);
         }
 
         let Some(min_at) = candidates.into_iter().min() else {

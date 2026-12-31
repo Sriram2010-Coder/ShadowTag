@@ -5,6 +5,7 @@ import '../services/fitness_integration_service.dart';
 import '../services/game_engine.dart';
 import '../services/stats_service.dart';
 import '../theme/shadow_theme.dart';
+import 'home_screen.dart';
 import 'lobby_screen.dart';
 
 class MatchOverScreen extends StatefulWidget {
@@ -271,7 +272,16 @@ class _MatchOverScreenState extends State<MatchOverScreen> {
                   const SizedBox(height: 10),
                   OutlinedButton(
                     onPressed: () {
-                      Navigator.of(context).popUntil((route) => route.isFirst);
+                      if (Navigator.of(context).canPop()) {
+                        Navigator.of(context).popUntil((route) => route.isFirst);
+                      } else {
+                        Navigator.of(context).pushAndRemoveUntil(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const HomeScreen(),
+                          ),
+                          (_) => false,
+                        );
+                      }
                     },
                     style: OutlinedButton.styleFrom(
                       foregroundColor: ShadowTheme.textSecondary,

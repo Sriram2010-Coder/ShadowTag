@@ -37,8 +37,10 @@ class WalkieTalkieService {
   bool _starting = false;
   bool _disposed = false;
   int _recordGen = 0;
+  int _playGen = 0;
   int _playCounter = 0;
   int _recordStartMs = 0;
+  Future<bool>? _startFuture;
   String? _currentRecordPath;
   String? _lastPlayPath;
 
@@ -46,8 +48,17 @@ class WalkieTalkieService {
   String? get activeRecordPath => _currentRecordPath;
   String? get activePlayPath => _lastPlayPath;
 
-  Future<bool> startRecording() async {
-    if (_disposed || _recording || _starting) return false;
+  Future<bool> startRecording() {
+    if (_disposed || _recording || _starting) return Future.value(false);
+    final future = _startRecordingInternal();
+    _startFuture = future;
+    future.whenComplete(() {
+      if (identical(_startFuture, future)) _startFuture = null;
+    });
+    return future;
+  }
+
+  Future<bool> _startRecordingInternal() async {
     _starting = true;
     final gen = ++_recordGen;
     String? path;
@@ -60,7 +71,6 @@ class WalkieTalkieService {
       final ts = DateTime.now().millisecondsSinceEpoch;
       path = '${Directory.systemTemp.path}/shadowtag_ptt_${ts}_${++_playCounter}.wav';
       _currentRecordPath = path;
-      _recordStartMs = ts;
 
       await _recorder.start(
         const RecordConfig(
@@ -70,6 +80,7 @@ class WalkieTalkieService {
         ),
         path: path,
       );
+      _recordStartMs = DateTime.now().millisecondsSinceEpoch;
       if (_disposed || gen != _recordGen) {
         try {
           await _recorder.stop();
@@ -138,11 +149,11 @@ class WalkieTalkieService {
 
   Future<void> playBase64(String audioBase64) async {
     if (_disposed) return;
-    final prev = _lastPlayPath;
+    final gen = ++_playGen;
     String? nextPath;
     try {
       final bytes = base64Decode(audioBase64);
-      if (bytes.isEmpty || _disposed) return;
+      if (bytes.isEmpty || _disposed || gen != _playGen) return;
 
       final isWav = bytes.length >= 4 &&
           bytes[0] == 0x52 &&
@@ -153,14 +164,23 @@ class WalkieTalkieService {
       final ts = DateTime.now().millisecondsSinceEpoch;
       nextPath = '${Directory.systemTemp.path}/shadowtag_rx_${ts}_${++_playCounter}.$ext';
       await File(nextPath).writeAsBytes(bytes, flush: true);
-      if (_disposed) {
+      if (_disposed || gen != _playGen) {
         await _deleteQuietly(nextPath);
         return;
       }
 
       // Stop current player before deleting previous temp file.
+      final prev = _lastPlayPath;
       await _player.stop();
+      if (_disposed || gen != _playGen) {
+        await _deleteQuietly(nextPath);
+        return;
+      }
       await _deleteQuietly(prev);
+      if (_disposed || gen != _playGen) {
+        await _deleteQuietly(nextPath);
+        return;
+      }
       _lastPlayPath = nextPath;
       await _player.play(DeviceFileSource(nextPath));
     } catch (_) {
@@ -181,7 +201,14 @@ class WalkieTalkieService {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _playGen++;
     await cancelRecording();
+    final pendingStart = _startFuture;
+    if (pendingStart != null) {
+      try {
+        await pendingStart;
+      } catch (_) {}
+    }
     try {
       await _player.stop();
     } catch (_) {}

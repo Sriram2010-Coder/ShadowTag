@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
@@ -125,13 +126,13 @@ class AuthService {
     final keepCustomLocal = localNick.isNotEmpty &&
         localNick != 'Shadow' &&
         (nick.isEmpty || nick == 'Shadow');
+    if (stats != null) {
+      await StatsService.applyRemoteStats(stats);
+    }
     if (keepCustomLocal && !token.startsWith('offline_')) {
       unawaited(syncNow());
     } else if (!keepCustomLocal && nick.isNotEmpty) {
       await prefs.setString(_kNickname, nick);
-    }
-    if (stats != null) {
-      await StatsService.applyRemoteStats(stats);
     }
   }
 
@@ -451,6 +452,21 @@ class AuthService {
     }
   }
 
+  static Future<void> _clearAccountData() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kToken);
+    await prefs.remove(_kEmail);
+    await prefs.remove(_kUserId);
+    await prefs.remove('shadowtag_fitness_unlocked');
+    await prefs.remove('shadowtag_fitness_enabled');
+    await prefs.remove('shadowtag_birth_date');
+    await prefs.remove('shadowtag_age');
+    await prefs.remove('shadowtag_connected_fitness_apps');
+    await StatsService.clearActiveSession();
+    // Reset account-scoped stats so a subsequent sign-in never inherits them.
+    await StatsService.resetStats();
+  }
+
   static Future<void> logout() async {
     final session = await loadSession();
     if (session != null && !session.token.startsWith('offline_')) {
@@ -458,14 +474,7 @@ class AuthService {
         await _sendJson('POST', '/auth/logout', token: session.token);
       } catch (_) {}
     }
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_kToken);
-    await prefs.remove(_kEmail);
-    await prefs.remove(_kUserId);
-    // Reset account-scoped stats/fitness so a subsequent sign-in never inherits them.
-    await StatsService.resetStats();
-    await prefs.remove('shadowtag_fitness_unlocked');
-    await prefs.remove('shadowtag_fitness_enabled');
+    await _clearAccountData();
   }
 
   /// Permanently deletes the user's account and synced stats from the server
@@ -508,13 +517,7 @@ class AuthService {
     accounts.remove(session.email.trim().toLowerCase());
     await _saveLocalAccounts(accounts);
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_kToken);
-    await prefs.remove(_kEmail);
-    await prefs.remove(_kUserId);
-    await StatsService.resetStats();
-    await prefs.remove('shadowtag_fitness_unlocked');
-    await prefs.remove('shadowtag_fitness_enabled');
+    await _clearAccountData();
     return (true, null);
   }
 
@@ -558,9 +561,7 @@ class AuthService {
         return true;
       }
       if (res.$1 == 401) {
-        await prefs.remove(_kToken);
-        await prefs.remove(_kEmail);
-        await prefs.remove(_kUserId);
+        await _clearAccountData();
       }
       return false;
     } catch (_) {
@@ -580,20 +581,26 @@ class AuthService {
       final req = await client
           .openUrl(method, uri)
           .timeout(const Duration(seconds: 10));
-      req.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+      req.headers.contentType = ContentType.json;
       if (token != null && token.isNotEmpty) {
         req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       }
       if (body != null) {
-        req.write(jsonEncode(body));
+        req.add(utf8.encode(jsonEncode(body)));
       }
       final resp = await req.close().timeout(const Duration(seconds: 10));
-      final text = await resp
-          .transform(utf8.decoder)
-          .join()
-          .timeout(const Duration(seconds: 10));
-      final map = text.isNotEmpty
-          ? jsonDecode(text) as Map<String, dynamic>
+      final bytesBuilder = BytesBuilder(copy: false);
+      const maxBytes = 256 * 1024;
+      await for (final chunk in resp.timeout(const Duration(seconds: 10))) {
+        if (bytesBuilder.length + chunk.length > maxBytes) {
+          throw const FormatException('Response body too large');
+        }
+        bytesBuilder.add(chunk);
+      }
+      final text = utf8.decode(bytesBuilder.takeBytes(), allowMalformed: true);
+      final decoded = text.isNotEmpty ? jsonDecode(text) : <String, dynamic>{};
+      final map = decoded is Map<String, dynamic>
+          ? decoded
           : <String, dynamic>{};
       return (resp.statusCode, map);
     } finally {

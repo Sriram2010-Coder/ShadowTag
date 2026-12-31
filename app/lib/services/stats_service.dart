@@ -52,12 +52,26 @@ class StatsService {
     );
   }
 
+  static Future<void> _statsLock = Future<void>.value();
+
+  static Future<T> _synchronized<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _statsLock = _statsLock.catchError((_) {}).then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
   static Future<void> recordMatch({
     required bool won,
     required int survivalSeconds,
     double distanceMeters = 0,
     double calories = 0,
-  }) async {
+  }) => _synchronized(() async {
     final prefs = await SharedPreferences.getInstance();
     final currentMatches = prefs.getInt(_kMatches) ?? 0;
     final currentWins = prefs.getInt(_kWins) ?? 0;
@@ -87,9 +101,10 @@ class StatsService {
     );
     // Best-effort background sync without blocking MatchOverScreen.
     unawaited(AuthService.syncNow());
-  }
+  });
 
-  static Future<void> applyRemoteStats(Map<String, dynamic> remote) async {
+  static Future<void> applyRemoteStats(Map<String, dynamic> remote) =>
+      _synchronized(() async {
     final prefs = await SharedPreferences.getInstance();
     final curMatches = prefs.getInt(_kMatches) ?? 0;
     final curWins = prefs.getInt(_kWins) ?? 0;
@@ -130,16 +145,16 @@ class StatsService {
     if (rEnabled != null && (rUnlocked || curUnlocked)) {
       await prefs.setBool(_kFitnessEnabled, rEnabled);
     }
-  }
+  });
 
-  static Future<void> resetStats() async {
+  static Future<void> resetStats() => _synchronized(() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kMatches);
     await prefs.remove(_kWins);
     await prefs.remove(_kBestSurvival);
     await prefs.remove(_kTotalDistance);
     await prefs.remove(_kTotalCalories);
-  }
+  });
 
   static Future<bool> isFitnessUnlocked() async {
     final prefs = await SharedPreferences.getInstance();

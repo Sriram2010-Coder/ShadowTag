@@ -25,3 +25,5 @@ app/android/app/release/
 app/ios/Pods/
 app/ios/.symlinks/
 app/ios/Flutter/ephemeral/
+CONVERSATION_HANDOFF.md
+.claude/

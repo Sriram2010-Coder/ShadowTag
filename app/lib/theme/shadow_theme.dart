@@ -263,6 +263,10 @@ class ShadowTheme {
   static Color get onAccent => current.onAccent;
   static Color get bg => current.bg;
   static Color get surface => current.surface;
+  /// Higher-opacity surface for modal dialogs and bottom sheets so text stays
+  /// readable under the translucent `aeroGlass` theme.
+  static Color get modalSurface =>
+      isGlass ? const Color(0xEB0B1222) : current.surface;
   static Color get surfaceElevated => current.surfaceElevated;
   static Color get glass => current.glass;
   static Color get border => current.border;

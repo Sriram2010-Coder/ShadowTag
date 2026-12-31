@@ -13,6 +13,7 @@ import '../services/stats_service.dart';
 import '../services/update_service.dart';
 import '../theme/shadow_theme.dart';
 import '../widgets/animated_mode_card.dart';
+import '../widgets/micro_interactions.dart';
 import '../widgets/update_sheet.dart';
 import 'how_it_works_sheet.dart';
 import 'lobby_screen.dart';
@@ -123,7 +124,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: ShadowTheme.surface,
+        backgroundColor: ShadowTheme.modalSurface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(22),
           side: const BorderSide(color: ShadowTheme.warningAmber, width: 1.2),
@@ -161,7 +162,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _checkForAppUpdate() async {
     final release = await UpdateService.checkForUpdate();
-    if (release != null && mounted) {
+    if (release != null && mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
       await showUpdateNotificationSheet(context, release);
     }
   }
@@ -250,7 +251,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       controller.updateConfig(
         MatchConfig(mode: mode, isRandomMode: lockRandomMode),
       );
-      _openLobby(controller, lockRandomMode: lockRandomMode);
+      await _openLobby(controller, lockRandomMode: lockRandomMode);
     } finally {
       _openingRoom = false;
     }
@@ -271,7 +272,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         context: context,
         isScrollControlled: true,
         useSafeArea: true,
-        backgroundColor: ShadowTheme.surface,
+        backgroundColor: ShadowTheme.modalSurface,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         ),
@@ -289,7 +290,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         nickname: _effectiveNickname,
         initialRole: PlayerRole.runner,
       );
-      _openLobby(controller);
+      await _openLobby(controller);
     } finally {
       _openingRoom = false;
     }
@@ -840,13 +841,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               child: Container(
                 height: 150,
                 color: ShadowTheme.signalRed,
-                child: const Stack(
+                child: Stack(
                   children: [
-                    Positioned.fill(
+                    const Positioned.fill(
                       child: CustomPaint(painter: RadarRingPainter()),
                     ),
                     Padding(
-                      padding: EdgeInsets.all(20),
+                      padding: const EdgeInsets.all(20),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -857,17 +858,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               fontSize: 10,
                               fontWeight: FontWeight.w900,
                               letterSpacing: 1.4,
-                              color: Colors.white70,
+                              color: ShadowTheme.onAccent.withValues(alpha: 0.78),
                             ),
                           ),
-                          SizedBox(height: 4),
+                          const SizedBox(height: 4),
                           Text(
                             'Go on.\nTag.',
                             style: TextStyle(
                               fontSize: 34,
                               fontWeight: FontWeight.w900,
                               height: 0.98,
-                              color: Colors.white,
+                              color: ShadowTheme.onAccent,
                             ),
                           ),
                         ],
@@ -903,22 +904,27 @@ class _DockItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = selected ? ShadowTheme.signalRed : ShadowTheme.textSecondary;
     return Expanded(
-      child: GestureDetector(
+      child: TactilePress(
         onTap: onTap,
-        behavior: HitTestBehavior.opaque,
+        scaleDown: 0.94,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutBack,
           padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
             color: selected
                 ? ShadowTheme.signalRedSoft
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(28),
+            border: selected
+                ? Border.all(
+                    color: ShadowTheme.signalRed.withValues(alpha: 0.32),
+                  )
+                : null,
           ),
           child: AnimatedScale(
-            scale: selected ? 1.04 : 0.96,
-            duration: const Duration(milliseconds: 200),
+            scale: selected ? 1.05 : 0.95,
+            duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutBack,
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -930,10 +936,12 @@ class _DockItem extends StatelessWidget {
                         selected ? ShadowTheme.signalRed : ShadowTheme.borderBright,
                     child: Text(
                       initial!,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w900,
-                        color: Colors.white,
+                        color: selected
+                            ? ShadowTheme.onAccent
+                            : ShadowTheme.textPrimary,
                       ),
                     ),
                   )

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../config.dart';
 import '../services/update_service.dart';
 import '../theme/shadow_theme.dart';
+import 'micro_interactions.dart';
 
 Future<void> showUpdateNotificationSheet(
   BuildContext context,
@@ -113,48 +114,54 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                     children: [
                       Row(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.25),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                RepaintBoundary(
-                                  child: AnimatedBuilder(
-                                    animation: _pulseCtrl,
-                                    builder: (_, __) {
-                                      final bob = math.sin(
-                                              _pulseCtrl.value * 2 * math.pi) *
-                                          2.2;
-                                      return Transform.translate(
-                                        offset: Offset(0, bob),
-                                        child: const Icon(
-                                          Icons.arrow_downward_rounded,
-                                          size: 12,
-                                          color: ShadowTheme.fitnessLime,
-                                        ),
-                                      );
-                                    },
+                          Flexible(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.25),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  RepaintBoundary(
+                                    child: AnimatedBuilder(
+                                      animation: _pulseCtrl,
+                                      builder: (_, __) {
+                                        final bob = math.sin(
+                                                _pulseCtrl.value * 2 * math.pi) *
+                                            2.2;
+                                        return Transform.translate(
+                                          offset: Offset(0, bob),
+                                          child: const Icon(
+                                            Icons.arrow_downward_rounded,
+                                            size: 12,
+                                            color: ShadowTheme.fitnessLime,
+                                          ),
+                                        );
+                                      },
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 5),
-                                Text(
-                                  'NEW DROP · $appVersionLabel → ${widget.release.versionTag}$sizeMb',
-                                  style: ShadowTheme.badgeFont(
-                                    size: 10.5,
-                                    letterSpacing: 1.1,
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      'NEW DROP · $appVersionLabel → ${widget.release.versionTag}$sizeMb',
+                                      overflow: TextOverflow.ellipsis,
+                                      maxLines: 1,
+                                      style: ShadowTheme.badgeFont(
+                                        size: 10.5,
+                                        letterSpacing: 1.1,
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
-                          const Spacer(),
+                          const SizedBox(width: 8),
                           RepaintBoundary(
                             child: AnimatedBuilder(
                               animation: _pulseCtrl,
@@ -203,7 +210,7 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                         widget.release.title,
                         style: ShadowTheme.heroFont(
                           size: 26,
-                          color: Colors.white,
+                          color: ShadowTheme.onAccent,
                           height: 1.05,
                         ),
                       ),
@@ -295,24 +302,13 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                       const SizedBox(width: 10),
                       Expanded(
                         flex: 2,
-                        child: ElevatedButton.icon(
-                          onPressed: downloading ? null : _startUpdate,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: ShadowTheme.signalRed,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 15),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                          ),
-                          icon: const Icon(
-                            Icons.system_update_rounded,
-                            size: 18,
-                          ),
-                          label: Text(
-                            downloading ? 'Updating…' : 'Update Now',
-                            style: ShadowTheme.buttonFont(size: 15),
-                          ),
+                        child: LiquidFillProgressButton(
+                          active: downloading,
+                          progress: progress,
+                          idleLabel: 'Update Now',
+                          activeLabel: 'Updating',
+                          icon: Icons.system_update_rounded,
+                          onPressed: _startUpdate,
                         ),
                       ),
                     ],

@@ -147,8 +147,11 @@ class _CustomZoneEditorScreenState extends State<CustomZoneEditorScreen> {
     }
   }
 
+  static const int _maxPolygonPoints = 200;
+
   void _addPointFromScreen(Offset localPos, {bool force = false}) {
     if (!_mapReady || !mounted) return;
+    if (_points.length >= _maxPolygonPoints) return;
     if (!force && _lastScreenPt != null) {
       final dx = localPos.dx - _lastScreenPt!.dx;
       final dy = localPos.dy - _lastScreenPt!.dy;
@@ -192,12 +195,19 @@ class _CustomZoneEditorScreenState extends State<CustomZoneEditorScreen> {
           (e.localPosition - _drawStartPt!).distance < 6.0) {
         return;
       }
-      _clearedOnDrag = true;
-      _points = [];
-      _lastScreenPt = null;
+      if (!_mapReady) return;
+      LatLng? startLatLng;
       if (_drawStartPt != null) {
-        _addPointFromScreen(_drawStartPt!, force: true);
+        try {
+          startLatLng = _mapController.camera
+              .pointToLatLng(math.Point(_drawStartPt!.dx, _drawStartPt!.dy));
+        } catch (_) {
+          return;
+        }
       }
+      _clearedOnDrag = true;
+      _points = startLatLng != null ? [startLatLng] : [];
+      _lastScreenPt = _drawStartPt;
     }
     _addPointFromScreen(e.localPosition);
   }
@@ -752,14 +762,14 @@ class _EditorModePill extends StatelessWidget {
             Icon(
               icon,
               size: 15,
-              color: selected ? Colors.white : ShadowTheme.textSecondary,
+              color: selected ? ShadowTheme.onAccent : ShadowTheme.textSecondary,
             ),
             const SizedBox(width: 4),
             Text(
               label,
               style: ShadowTheme.buttonFont(
                 size: 12.5,
-                color: selected ? Colors.white : ShadowTheme.textSecondary,
+                color: selected ? ShadowTheme.onAccent : ShadowTheme.textSecondary,
               ),
             ),
           ],

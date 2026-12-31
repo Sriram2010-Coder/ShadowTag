@@ -208,6 +208,24 @@ impl ItemsRemaining {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PendingTagClaim {
+    pub claim_id: String,
+    pub hunter_id: String,
+    pub hunter_nickname: String,
+    pub runner_id: String,
+    pub runner_nickname: String,
+    pub distance_meters: f64,
+    pub ble_verified: bool,
+    pub created_at: i64,
+    pub expires_at: i64,
+    #[serde(default)]
+    pub disputed: bool,
+    #[serde(default)]
+    pub runner_disputes_used: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PlayerState {
     pub id: String,
     pub nickname: String,
@@ -237,6 +255,10 @@ pub struct PlayerState {
     pub health_details: Option<HealthDetails>,
     #[serde(default)]
     pub items_remaining: ItemsRemaining,
+    #[serde(default)]
+    pub disputes_used: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contested_ping_until: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -270,6 +292,8 @@ pub struct MatchState {
     pub ended_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_duration_seconds: Option<i64>,
+    #[serde(default)]
+    pub pending_claims: HashMap<String, PendingTagClaim>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -349,6 +373,8 @@ pub struct ClientRoomView {
     pub ended_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub match_duration_seconds: Option<i64>,
+    #[serde(default)]
+    pub pending_claims: Vec<PendingTagClaim>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -381,6 +407,26 @@ pub enum ClientMessage {
     TagByCode {
         #[serde(rename = "tagCode")]
         tag_code: String,
+    },
+    ClaimTag {
+        #[serde(rename = "targetRunnerId")]
+        target_runner_id: Option<String>,
+        #[serde(rename = "bleVerified")]
+        ble_verified: Option<bool>,
+    },
+    RespondTagClaim {
+        #[serde(rename = "claimId")]
+        claim_id: String,
+        action: String,
+    },
+    ResolveTagClaim {
+        #[serde(rename = "claimId")]
+        claim_id: String,
+        decision: String,
+    },
+    HostForceTag {
+        #[serde(rename = "targetRunnerId")]
+        target_runner_id: String,
     },
     UseItem {
         item: TacticalItemType,

@@ -17,7 +17,6 @@ pub fn build_client_room_view(
     state: &MatchState,
     now: i64,
 ) -> ClientRoomView {
-    let dev_reveal_active = viewer.dev_reveal_until.is_some_and(|until| now < until);
     let is_imposter_active = state.config.mode == GameMode::Imposter
         && matches!(state.phase, RoomPhase::HeadStart | RoomPhase::Active);
 
@@ -33,27 +32,31 @@ pub fn build_client_room_view(
                 last_position: None,
                 is_out_of_bounds_exposed: player.is_out_of_bounds_exposed,
                 ghost_cloak_active: None,
-                health_details: player.health_details,
+                health_details: None,
             };
 
             if player.id == viewer.id {
                 view.last_position = player.last_position;
                 view.ghost_cloak_active = Some(player.ghost_cloak_active);
+                view.health_details = player.health_details;
                 return view;
             }
 
-            if dev_reveal_active || viewer.role == PlayerRole::Spectator {
+            if viewer.role == PlayerRole::Spectator {
                 view.last_position = player.last_position;
+                view.health_details = player.health_details;
                 return view;
             }
 
             if viewer.role == PlayerRole::Runner {
                 if player.role == PlayerRole::Runner || state.config.mode == GameMode::Mrx {
                     view.last_position = player.last_position;
+                    view.health_details = player.health_details;
                 }
                 if is_imposter_active && player.role == PlayerRole::Spectator {
                     view.role = PlayerRole::Runner;
                     view.last_position = player.last_position;
+                    view.health_details = player.health_details;
                 }
                 return view;
             }
@@ -61,6 +64,7 @@ pub fn build_client_room_view(
             // viewer.role == PlayerRole::Hunter
             if player.role == PlayerRole::Hunter {
                 view.last_position = player.last_position;
+                view.health_details = player.health_details;
                 return view;
             }
 
@@ -68,8 +72,12 @@ pub fn build_client_room_view(
                 view.role = PlayerRole::Runner;
             }
 
-            if player.role == PlayerRole::Runner && player.is_out_of_bounds_exposed {
+            if player.role == PlayerRole::Runner
+                && (player.is_out_of_bounds_exposed
+                    || player.contested_ping_until.is_some_and(|u| now < u))
+            {
                 view.last_position = player.last_position;
+                view.health_details = player.health_details;
             }
 
             view
@@ -110,6 +118,18 @@ pub fn build_client_room_view(
         items_remaining: viewer.items_remaining.clone(),
     };
 
+    let pending_claims = state
+        .pending_claims
+        .values()
+        .filter(|c| {
+            viewer.is_host
+                || viewer.role == PlayerRole::Spectator
+                || c.runner_id == viewer.id
+                || c.hunter_id == viewer.id
+        })
+        .cloned()
+        .collect();
+
     ClientRoomView {
         room_code: state.room_code.clone(),
         phase: state.phase,
@@ -127,5 +147,6 @@ pub fn build_client_room_view(
         winner: state.winner,
         ended_reason: state.ended_reason.clone(),
         match_duration_seconds: state.match_duration_seconds,
+        pending_claims,
     }
 }
