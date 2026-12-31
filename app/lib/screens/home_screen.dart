@@ -407,40 +407,65 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   right: 56,
                   bottom: 14,
                   child: SafeArea(
-                    child: Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: ShadowTheme.glass,
-                        borderRadius: BorderRadius.circular(36),
-                        border: Border.all(color: ShadowTheme.borderBright),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(
-                              alpha: ShadowTheme.isLight ? 0.14 : 0.45,
+                    child: ShadowTheme.isCrystalGlass
+                        ? GlassSurface(
+                            borderRadius: 36,
+                            padding: const EdgeInsets.all(6),
+                            blurSigma: 20,
+                            borderColor: ShadowTheme.borderBright,
+                            child: Row(
+                              children: [
+                                _DockItem(
+                                  icon: Icons.map_outlined,
+                                  label: 'Play',
+                                  selected: _tab == 0,
+                                  onTap: () => setState(() => _tab = 0),
+                                ),
+                                _DockItem(
+                                  icon: Icons.person_outline_rounded,
+                                  label: 'You',
+                                  initial: _effectiveNickname[0].toUpperCase(),
+                                  selected: _tab == 1,
+                                  onTap: () => setState(() => _tab = 1),
+                                ),
+                              ],
                             ),
-                            blurRadius: 20,
-                            offset: const Offset(0, 8),
+                          )
+                        : Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: ShadowTheme.glass,
+                              borderRadius: BorderRadius.circular(36),
+                              border:
+                                  Border.all(color: ShadowTheme.borderBright),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(
+                                    alpha: ShadowTheme.isLight ? 0.14 : 0.45,
+                                  ),
+                                  blurRadius: 20,
+                                  offset: const Offset(0, 8),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              children: [
+                                _DockItem(
+                                  icon: Icons.map_outlined,
+                                  label: 'Play',
+                                  selected: _tab == 0,
+                                  onTap: () => setState(() => _tab = 0),
+                                ),
+                                _DockItem(
+                                  icon: Icons.person_outline_rounded,
+                                  label: 'You',
+                                  initial: _effectiveNickname[0].toUpperCase(),
+                                  selected: _tab == 1,
+                                  onTap: () => setState(() => _tab = 1),
+                                ),
+                              ],
+                            ),
                           ),
-                        ],
-                      ),
-                      child: Row(
-                        children: [
-                          _DockItem(
-                            icon: Icons.map_outlined,
-                            label: 'Play',
-                            selected: _tab == 0,
-                            onTap: () => setState(() => _tab = 0),
-                          ),
-                          _DockItem(
-                            icon: Icons.person_outline_rounded,
-                            label: 'You',
-                            initial: _effectiveNickname[0].toUpperCase(),
-                            selected: _tab == 1,
-                            onTap: () => setState(() => _tab = 1),
-                          ),
-                        ],
-                      ),
-                    ),
                   ),
                 ),
               ],

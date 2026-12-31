@@ -1362,9 +1362,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Text(
-                                    id.isGlass
-                                        ? 'LIQUID GLASS'
-                                        : (p.isLight ? 'LIGHT' : 'DARK'),
+                                    id.isCrystalGlass
+                                        ? 'CRYSTAL GLASS'
+                                        : (id.isGlass
+                                            ? 'LIQUID GLASS'
+                                            : (p.isLight ? 'LIGHT' : 'DARK')),
                                     style: ShadowTheme.badgeFont(
                                       size: 9,
                                       letterSpacing: 0.8,

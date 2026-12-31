@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -14,14 +15,17 @@ enum AppThemeId {
   tacticalPaper('tactical_paper', 'Tactical Paper', 'Topo Bone + Safety Orange', true),
   liquidChrome('liquid_chrome', 'Liquid Chrome', 'Graphite + Frosted Cobalt', false),
   daylightSport('daylight_sport', 'Daylight Sport', 'Pure White + Hyper Cobalt', true),
-  aeroGlass('aero_glass', 'Liquid Glass', 'Clear specular glass · 0% blur', false);
+  aeroGlass('aero_glass', 'Liquid Glass', 'Clear specular glass · 0% blur', false),
+  aquaCrystal('aqua_crystal', 'Aqua Crystal', '2027 Aqua Splash · Frosted liquid crystal', false);
 
   final String wire;
   final String name;
   final String tagline;
   final bool isLight;
 
-  bool get isGlass => this == AppThemeId.aeroGlass;
+  bool get isGlass =>
+      this == AppThemeId.aeroGlass || this == AppThemeId.aquaCrystal;
+  bool get isCrystalGlass => this == AppThemeId.aquaCrystal;
 
   const AppThemeId(this.wire, this.name, this.tagline, this.isLight);
 
@@ -251,6 +255,25 @@ class ShadowTheme {
       textSecondary: Color(0xFFB4C6E0),
       playCanvasBg: Color(0xFF050912),
     ),
+    AppThemeId.aquaCrystal: ShadowPalette(
+      id: AppThemeId.aquaCrystal,
+      bg: Color(0xFF041016),
+      surface: Color(0x2E0F2A33),
+      surfaceElevated: Color(0x42153A47),
+      glass: Color(0x3D0D252E),
+      border: Color(0x4D85CED1),
+      borderBright: Color(0x99C7F2F4),
+      accent: Color(0xFF85CED1), // Pantone 14-4812 Aqua Splash (2027)
+      accentSoft: Color(0x3385CED1),
+      onAccent: Color(0xFF031318),
+      runnerAccent: Color(0xFF6EF2D6),
+      runnerDeep: Color(0xFF14B8A6),
+      hunterAccent: Color(0xFFFF6B8A),
+      hunterDeep: Color(0xFFE11D48),
+      textPrimary: Color(0xFFF2FCFC),
+      textSecondary: Color(0xFF9EC4C9),
+      playCanvasBg: Color(0xFF05131A),
+    ),
   };
 
   static ShadowPalette get current =>
@@ -258,15 +281,17 @@ class ShadowTheme {
 
   static bool get isLight => current.isLight;
   static bool get isGlass => current.id.isGlass;
+  static bool get isCrystalGlass => current.id.isCrystalGlass;
   static Color get signalRed => current.accent;
   static Color get signalRedSoft => current.accentSoft;
   static Color get onAccent => current.onAccent;
   static Color get bg => current.bg;
   static Color get surface => current.surface;
   /// Higher-opacity surface for modal dialogs and bottom sheets so text stays
-  /// readable under the translucent `aeroGlass` theme.
-  static Color get modalSurface =>
-      isGlass ? const Color(0xEB0B1222) : current.surface;
+  /// readable under the translucent glass themes.
+  static Color get modalSurface => current.id.isCrystalGlass
+      ? const Color(0xEC071A22)
+      : (isGlass ? const Color(0xEB0B1222) : current.surface);
   static Color get surfaceElevated => current.surfaceElevated;
   static Color get glass => current.glass;
   static Color get border => current.border;
@@ -584,34 +609,56 @@ class PingBadge extends StatelessWidget {
       label = '$ms ms';
     }
 
+    final badge = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: ShadowTheme.glass,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: ShadowTheme.isCrystalGlass
+              ? color.withValues(alpha: connected ? 0.65 : 0.85)
+              : color.withValues(alpha: connected ? 0.55 : 0.8),
+          width: ShadowTheme.isCrystalGlass ? 1.15 : 1,
+        ),
+        gradient: ShadowTheme.isCrystalGlass
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Colors.white.withValues(alpha: 0.16),
+                  const Color(0xFF85CED1).withValues(alpha: 0.08),
+                ],
+              )
+            : null,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: ShadowTheme.monoFont(
+              size: 11,
+              color: color,
+              letterSpacing: 0.2,
+            ),
+          ),
+        ],
+      ),
+    );
+
     return GestureDetector(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration: BoxDecoration(
-          color: ShadowTheme.glass,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: color.withValues(alpha: connected ? 0.55 : 0.8),
-            width: 1,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 13, color: color),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: ShadowTheme.monoFont(
-                size: 11,
-                color: color,
-                letterSpacing: 0.2,
+      child: ShadowTheme.isCrystalGlass
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                child: badge,
               ),
-            ),
-          ],
-        ),
-      ),
+            )
+          : badge,
     );
   }
 }
@@ -650,13 +697,14 @@ class TacticalPanel extends StatelessWidget {
   }
 }
 
-/// GPU-cached specular Liquid Glass surface (zero offscreen blur passes,
-/// zero per-card tickers — keeps CPU, GPU, and battery temperature low).
+/// Glass surface that adapts between 0%-blur specular Liquid Glass (`aeroGlass`)
+/// and true frosted Liquid Crystal Glassmorphism (`aquaCrystal` — 2027 Aqua Splash).
 class GlassSurface extends StatelessWidget {
   final Widget child;
   final double borderRadius;
   final EdgeInsetsGeometry padding;
   final Color? borderColor;
+  final double blurSigma;
 
   const GlassSurface({
     super.key,
@@ -664,40 +712,75 @@ class GlassSurface extends StatelessWidget {
     this.borderRadius = 18,
     this.padding = const EdgeInsets.all(16),
     this.borderColor,
+    this.blurSigma = 16,
   });
 
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(borderRadius);
-    return AnimatedContainer(
+    final crystal = ShadowTheme.isCrystalGlass;
+
+    final surface = AnimatedContainer(
       duration: const Duration(milliseconds: 280),
       curve: Curves.easeOutCubic,
       padding: padding,
       decoration: BoxDecoration(
         borderRadius: radius,
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Colors.white.withValues(alpha: 0.14),
-            Colors.white.withValues(alpha: 0.03),
-            ShadowTheme.signalRed.withValues(alpha: 0.07),
-          ],
-          stops: const [0.0, 0.5, 1.0],
-        ),
+        gradient: crystal
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  const Color(0xFFE6FCFC).withValues(alpha: 0.20),
+                  const Color(0xFF85CED1).withValues(alpha: 0.08),
+                  const Color(0xFF0A2A35).withValues(alpha: 0.34),
+                  const Color(0xFF85CED1).withValues(alpha: 0.14),
+                ],
+                stops: const [0.0, 0.32, 0.72, 1.0],
+              )
+            : LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Colors.white.withValues(alpha: 0.14),
+                  Colors.white.withValues(alpha: 0.03),
+                  ShadowTheme.signalRed.withValues(alpha: 0.07),
+                ],
+                stops: const [0.0, 0.5, 1.0],
+              ),
         border: Border.all(
-          color: borderColor ?? ShadowTheme.border,
-          width: 1.1,
+          color: borderColor ??
+              (crystal
+                  ? const Color(0xFFC7F2F4).withValues(alpha: 0.48)
+                  : ShadowTheme.border),
+          width: crystal ? 1.2 : 1.1,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.24),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+            color: Colors.black.withValues(alpha: crystal ? 0.34 : 0.24),
+            blurRadius: crystal ? 22 : 16,
+            offset: const Offset(0, 8),
           ),
+          if (crystal)
+            BoxShadow(
+              color: const Color(0xFF85CED1).withValues(alpha: 0.10),
+              blurRadius: 18,
+              spreadRadius: -2,
+              offset: const Offset(0, 2),
+            ),
         ],
       ),
       child: child,
+    );
+
+    if (!crystal) return surface;
+
+    return ClipRRect(
+      borderRadius: radius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+        child: surface,
+      ),
     );
   }
 }
@@ -770,6 +853,61 @@ class _LivingGlassBackdropState extends State<LivingGlassBackdrop>
     ),
   );
 
+  // 2027 Color of the Year (Pantone 14-4812 Aqua Splash) crystal orbs
+  static final Widget _aquaSplashOrb = RepaintBoundary(
+    child: Container(
+      width: 380,
+      height: 380,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          colors: [
+            const Color(0xFF85CED1).withValues(alpha: 0.36),
+            const Color(0xFF85CED1).withValues(alpha: 0.12),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.55, 1.0],
+        ),
+      ),
+    ),
+  );
+
+  static final Widget _seaGlassTealOrb = RepaintBoundary(
+    child: Container(
+      width: 400,
+      height: 400,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          colors: [
+            const Color(0xFF2DD4BF).withValues(alpha: 0.26),
+            const Color(0xFF0F766E).withValues(alpha: 0.10),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.55, 1.0],
+        ),
+      ),
+    ),
+  );
+
+  static final Widget _glacialIceOrb = RepaintBoundary(
+    child: Container(
+      width: 320,
+      height: 320,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          colors: [
+            const Color(0xFFBAE6FD).withValues(alpha: 0.24),
+            const Color(0xFF85CED1).withValues(alpha: 0.08),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.55, 1.0],
+        ),
+      ),
+    ),
+  );
+
   @override
   void initState() {
     super.initState();
@@ -798,8 +936,21 @@ class _LivingGlassBackdropState extends State<LivingGlassBackdrop>
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
-      color: const Color(0xFF050912),
+    final crystal = ShadowTheme.isCrystalGlass;
+    return DecoratedBox(
+      decoration: crystal
+          ? const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color(0xFF041016),
+                  Color(0xFF07212C),
+                  Color(0xFF030F15),
+                ],
+              ),
+            )
+          : const BoxDecoration(color: Color(0xFF050912)),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final w = constraints.maxWidth;
@@ -815,21 +966,21 @@ class _LivingGlassBackdropState extends State<LivingGlassBackdrop>
                       w * (0.05 + 0.20 * math.sin(a)),
                       h * (0.06 + 0.12 * math.cos(a)),
                     ),
-                    child: _cyanOrb,
+                    child: crystal ? _aquaSplashOrb : _cyanOrb,
                   ),
                   Transform.translate(
                     offset: Offset(
                       w * (0.35 - 0.18 * math.cos(a * 0.8 + 1.1)),
                       h * (0.34 + 0.16 * math.sin(a * 0.9)),
                     ),
-                    child: _indigoOrb,
+                    child: crystal ? _seaGlassTealOrb : _indigoOrb,
                   ),
                   Transform.translate(
                     offset: Offset(
                       w * (0.18 + 0.22 * math.sin(a + 2.3)),
                       h * (0.64 - 0.12 * math.cos(a * 1.1)),
                     ),
-                    child: _skyOrb,
+                    child: crystal ? _glacialIceOrb : _skyOrb,
                   ),
                 ],
               );
