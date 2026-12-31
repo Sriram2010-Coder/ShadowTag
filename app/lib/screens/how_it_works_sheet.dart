@@ -12,7 +12,7 @@ class HowItWorksScreen extends StatefulWidget {
 }
 
 class _HowItWorksScreenState extends State<HowItWorksScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _slideProgress;
   late final AnimationController _sceneAnim;
   int _index = 0;
@@ -58,6 +58,7 @@ class _HowItWorksScreenState extends State<HowItWorksScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _slideProgress = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 4800),
@@ -77,6 +78,20 @@ class _HowItWorksScreenState extends State<HowItWorksScreen>
     _slideProgress.forward();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (!_sceneAnim.isAnimating) _sceneAnim.repeat();
+      if (!_slideProgress.isAnimating &&
+          _slideProgress.status != AnimationStatus.completed) {
+        _slideProgress.forward();
+      }
+    } else {
+      if (_sceneAnim.isAnimating) _sceneAnim.stop();
+      if (_slideProgress.isAnimating) _slideProgress.stop();
+    }
+  }
+
   void _goTo(int next) {
     setState(() => _index = next.clamp(0, _slides.length - 1));
     _slideProgress
@@ -90,6 +105,7 @@ class _HowItWorksScreenState extends State<HowItWorksScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _slideProgress.dispose();
     _sceneAnim.dispose();
     super.dispose();

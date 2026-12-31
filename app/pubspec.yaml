@@ -1,7 +1,7 @@
 name: shadowtag
 description: ShadowTag — Real-world GPS Hide & Seek multiplayer game.
 publish_to: 'none'
-version: 3.6.2+56
+version: 3.6.3+57
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

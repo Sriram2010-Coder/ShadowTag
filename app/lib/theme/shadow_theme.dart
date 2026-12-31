@@ -1,10 +1,11 @@
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:google_fonts/google_fonts.dart';
+
+import '../widgets/fluid_navigation.dart';
 
 enum AppThemeId {
   obsidianStealth('obsidian_stealth', 'Obsidian Stealth', 'Void black + Razor Crimson', false),
@@ -427,9 +428,9 @@ class ShadowTheme {
       textTheme: baseText,
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
-          TargetPlatform.android: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.android: SwipeBackPageTransitionsBuilder(),
+          TargetPlatform.iOS: SwipeBackPageTransitionsBuilder(),
+          TargetPlatform.macOS: SwipeBackPageTransitionsBuilder(),
         },
       ),
       appBarTheme: AppBarTheme(
@@ -651,11 +652,13 @@ class PingBadge extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: ShadowTheme.isCrystalGlass
-          ? ClipRRect(
-              borderRadius: BorderRadius.circular(20),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                child: badge,
+          ? RepaintBoundary(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+                  child: badge,
+                ),
               ),
             )
           : badge,
@@ -712,7 +715,7 @@ class GlassSurface extends StatelessWidget {
     this.borderRadius = 18,
     this.padding = const EdgeInsets.all(16),
     this.borderColor,
-    this.blurSigma = 16,
+    this.blurSigma = 11,
   });
 
   @override
@@ -758,13 +761,13 @@ class GlassSurface extends StatelessWidget {
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: crystal ? 0.34 : 0.24),
-            blurRadius: crystal ? 22 : 16,
-            offset: const Offset(0, 8),
+            blurRadius: crystal ? 18 : 16,
+            offset: const Offset(0, 6),
           ),
           if (crystal)
             BoxShadow(
               color: const Color(0xFF85CED1).withValues(alpha: 0.10),
-              blurRadius: 18,
+              blurRadius: 14,
               spreadRadius: -2,
               offset: const Offset(0, 2),
             ),
@@ -775,11 +778,13 @@ class GlassSurface extends StatelessWidget {
 
     if (!crystal) return surface;
 
-    return ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-        child: surface,
+    return RepaintBoundary(
+      child: ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+          child: surface,
+        ),
       ),
     );
   }

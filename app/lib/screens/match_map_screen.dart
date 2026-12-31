@@ -34,10 +34,11 @@ class MatchMapScreen extends StatefulWidget {
 }
 
 class _MatchMapScreenState extends State<MatchMapScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final MapController _mapController = MapController();
   final WalkieTalkieService _walkieTalkie = WalkieTalkieService();
   late final AnimationController _pulseController;
+  final ValueNotifier<int> _clockTick = ValueNotifier<int>(0);
   StreamSubscription<Position>? _gpsSub;
   Timer? _countdownTimer;
   Timer? _toastTimer;
@@ -66,12 +67,43 @@ class _MatchMapScreenState extends State<MatchMapScreen>
   String? _eventToast;
   bool _navigatedToOver = false;
 
+  void _startCountdownTimer() {
+    _countdownTimer?.cancel();
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final next = _clockTick.value + 1;
+      _clockTick.value = next;
+      // Only rebuild the map/zone geometry every 5s during active shrink
+      // (the HUD clocks update every 1s via ValueListenableBuilder).
+      final phase = widget.controller.state?.phase;
+      if (phase == RoomPhase.active && next % 5 == 0) {
+        setState(() {});
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (!_pulseController.isAnimating) _pulseController.repeat();
+      if (_countdownTimer == null || !_countdownTimer!.isActive) {
+        _clockTick.value++;
+        _startCountdownTimer();
+      }
+    } else {
+      if (_pulseController.isAnimating) _pulseController.stop();
+      _countdownTimer?.cancel();
+      _countdownTimer = null;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _pulseController = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 2),
+      duration: const Duration(milliseconds: 2200),
     )..repeat();
     _loadPrefs();
     if (widget.controller is WorkerGameController) {
@@ -85,9 +117,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
     widget.controller.addListener(_onStateChanged);
     _syncLockScreenTag();
     _startGpsStream();
-    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
+    _startCountdownTimer();
     if (widget.revealModeBanner) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final modeLabel =
@@ -304,8 +334,8 @@ class _MatchMapScreenState extends State<MatchMapScreen>
 
       _gpsSub = Geolocator.getPositionStream(
         locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.best,
-          distanceFilter: 3,
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 5,
         ),
       ).listen((pos) {
         if (!mounted) return;
@@ -817,12 +847,14 @@ class _MatchMapScreenState extends State<MatchMapScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     BleProximityService.stopAdvertising();
     _gpsSub?.cancel();
     _countdownTimer?.cancel();
     _toastTimer?.cancel();
     _radioHoldTimer?.cancel();
     _pulseController.dispose();
+    _clockTick.dispose();
     _mapController.dispose();
     _walkieTalkie.dispose();
     LockScreenService.clearTagCode();
@@ -997,13 +1029,16 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                     color: ShadowTheme.warningAmber,
                                   ),
                                 ),
-                                child: Text(
-                                  '${ping.nickname} · ${ping.ageLabelAt(DateTime.now().millisecondsSinceEpoch)}',
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w800,
-                                    color: ShadowTheme.warningAmber,
+                                child: ValueListenableBuilder<int>(
+                                  valueListenable: _clockTick,
+                                  builder: (_, __, ___) => Text(
+                                    '${ping.nickname} · ${ping.ageLabelAt(DateTime.now().millisecondsSinceEpoch)}',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      color: ShadowTheme.warningAmber,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1063,35 +1098,54 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            AnimatedBuilder(
-                              animation: _pulseController,
-                              builder: (_, __) {
-                                final color = self.role == PlayerRole.hunter
-                                    ? ShadowTheme.signalRed
-                                    : ShadowTheme.runnerAccent;
-                                return Container(
-                                  width: 18,
-                                  height: 18,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: color,
-                                    border: Border.all(
-                                      color: Colors.white,
-                                      width: 2.5,
+                            RepaintBoundary(
+                              child: SizedBox(
+                                width: 32,
+                                height: 32,
+                                child: Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    AnimatedBuilder(
+                                      animation: _pulseController,
+                                      builder: (_, __) {
+                                        final t = _pulseController.value;
+                                        final color =
+                                            self.role == PlayerRole.hunter
+                                                ? ShadowTheme.signalRed
+                                                : ShadowTheme.runnerAccent;
+                                        return Opacity(
+                                          opacity: (1.0 - t) * 0.55,
+                                          child: Transform.scale(
+                                            scale: 0.65 + (t * 0.95),
+                                            child: Container(
+                                              width: 24,
+                                              height: 24,
+                                              decoration: BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                color: color,
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      },
                                     ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: color.withValues(
-                                          alpha: 0.4 +
-                                              (_pulseController.value * 0.4),
+                                    Container(
+                                      width: 18,
+                                      height: 18,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: self.role == PlayerRole.hunter
+                                            ? ShadowTheme.signalRed
+                                            : ShadowTheme.runnerAccent,
+                                        border: Border.all(
+                                          color: Colors.white,
+                                          width: 2.5,
                                         ),
-                                        blurRadius:
-                                            8 + (_pulseController.value * 10),
                                       ),
-                                    ],
-                                  ),
-                                );
-                              },
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                             const SizedBox(width: 6),
                             Container(
@@ -1161,28 +1215,31 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                             ),
                                           ),
                                           const SizedBox(height: 2),
-                                          Text(
-                                            state.phase == RoomPhase.headStart
-                                                ? _clockUntil(
-                                                    state.headStartEndsAt)
-                                                : (state.roundEndsAt != null
-                                                    ? _clockUntil(
-                                                        state.roundEndsAt)
-                                                    : _elapsedClock(
-                                                        state.startedAt)),
-                                            style: ShadowTheme.monoFont(
-                                              size: 28,
-                                              letterSpacing: -0.5,
-                                              color: state.phase ==
-                                                          RoomPhase.active &&
-                                                      state.roundEndsAt !=
-                                                          null &&
-                                                      (state.roundEndsAt! -
-                                                              DateTime.now()
-                                                                  .millisecondsSinceEpoch) <
-                                                          120000
-                                                  ? ShadowTheme.signalRed
-                                                  : Colors.white,
+                                          ValueListenableBuilder<int>(
+                                            valueListenable: _clockTick,
+                                            builder: (_, __, ___) => Text(
+                                              state.phase == RoomPhase.headStart
+                                                  ? _clockUntil(
+                                                      state.headStartEndsAt)
+                                                  : (state.roundEndsAt != null
+                                                      ? _clockUntil(
+                                                          state.roundEndsAt)
+                                                      : _elapsedClock(
+                                                          state.startedAt)),
+                                              style: ShadowTheme.monoFont(
+                                                size: 28,
+                                                letterSpacing: -0.5,
+                                                color: state.phase ==
+                                                            RoomPhase.active &&
+                                                        state.roundEndsAt !=
+                                                            null &&
+                                                        (state.roundEndsAt! -
+                                                                DateTime.now()
+                                                                    .millisecondsSinceEpoch) <
+                                                            120000
+                                                    ? ShadowTheme.signalRed
+                                                    : Colors.white,
+                                              ),
                                             ),
                                           ),
                                         ],
@@ -1196,65 +1253,70 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                                   Expanded(
                                     child: Padding(
                                       padding: const EdgeInsets.all(14),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.spaceBetween,
-                                            children: [
-                                              Text(
-                                                'Next ping',
-                                                style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  color:
-                                                      ShadowTheme.textSecondary,
-                                                  fontWeight: FontWeight.w600,
+                                      child: ValueListenableBuilder<int>(
+                                        valueListenable: _clockTick,
+                                        builder: (_, __, ___) => Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment
+                                                      .spaceBetween,
+                                              children: [
+                                                Text(
+                                                  'Next ping',
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    color: ShadowTheme
+                                                        .textSecondary,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                                Text(
+                                                  state.phase ==
+                                                          RoomPhase.headStart
+                                                      ? _clockUntil(
+                                                          state.headStartEndsAt)
+                                                      : _clockUntil(
+                                                          state.nextPingAt),
+                                                  style: ShadowTheme.monoFont(
+                                                    size: 12,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 8),
+                                            ClipRRect(
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                              child: LinearProgressIndicator(
+                                                value: _pingProgress(state),
+                                                minHeight: 5,
+                                                backgroundColor:
+                                                    ShadowTheme.surfaceElevated,
+                                                valueColor:
+                                                    AlwaysStoppedAnimation<
+                                                        Color>(
+                                                  ShadowTheme.signalRed,
                                                 ),
                                               ),
-                                              Text(
-                                                state.phase ==
-                                                        RoomPhase.headStart
-                                                    ? _clockUntil(
-                                                        state.headStartEndsAt)
-                                                    : _clockUntil(
-                                                        state.nextPingAt),
-                                                style: ShadowTheme.monoFont(
-                                                  size: 12,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 8),
-                                          ClipRRect(
-                                            borderRadius:
-                                                BorderRadius.circular(4),
-                                            child: LinearProgressIndicator(
-                                              value: _pingProgress(state),
-                                              minHeight: 5,
-                                              backgroundColor:
-                                                  ShadowTheme.surfaceElevated,
-                                              valueColor:
-                                                  AlwaysStoppedAnimation<
-                                                      Color>(
-                                                ShadowTheme.signalRed,
+                                            ),
+                                            const SizedBox(height: 8),
+                                            Text(
+                                              canShrinkMore
+                                                  ? '${_formatAcross(currentRadius)} · shrinks in ${_clockUntil(shrinkEndsAtMs)}'
+                                                  : '${_formatAcross(currentRadius)} · Final zone',
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                color:
+                                                    ShadowTheme.textSecondary,
+                                                fontWeight: FontWeight.w600,
                                               ),
                                             ),
-                                          ),
-                                          const SizedBox(height: 8),
-                                          Text(
-                                            canShrinkMore
-                                                ? '${_formatAcross(currentRadius)} · shrinks in ${_clockUntil(shrinkEndsAtMs)}'
-                                                : '${_formatAcross(currentRadius)} · Final zone',
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 10.5,
-                                              color: ShadowTheme.textSecondary,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ],
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -1387,13 +1449,16 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                             color: ShadowTheme.signalRed,
                             borderRadius: BorderRadius.circular(14),
                           ),
-                          child: Text(
-                            'OUT OF BOUNDS · ${_oobCountdownLabel()}',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w900,
-                              fontSize: 12,
-                              color: Colors.white,
+                          child: ValueListenableBuilder<int>(
+                            valueListenable: _clockTick,
+                            builder: (_, __, ___) => Text(
+                              'OUT OF BOUNDS · ${_oobCountdownLabel()}',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w900,
+                                fontSize: 12,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                         ),

@@ -28,13 +28,14 @@ class AnimatedModeCard extends StatefulWidget {
 }
 
 class _AnimatedModeCardState extends State<AnimatedModeCard>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller;
   bool _pressed = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller = AnimationController(
       vsync: this,
       duration: Duration(
@@ -48,7 +49,17 @@ class _AnimatedModeCardState extends State<AnimatedModeCard>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (!_controller.isAnimating) _controller.repeat();
+    } else {
+      if (_controller.isAnimating) _controller.stop();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
@@ -88,8 +99,6 @@ class _AnimatedModeCardState extends State<AnimatedModeCard>
                     child: AnimatedBuilder(
                       animation: _controller,
                       builder: (_, __) => CustomPaint(
-                        isComplex: true,
-                        willChange: true,
                         painter: _CinematicModePainter(
                           mode: widget.mode,
                           t: _controller.value,

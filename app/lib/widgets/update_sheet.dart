@@ -37,12 +37,13 @@ class _UpdateNotificationSheet extends StatefulWidget {
 }
 
 class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _pulseCtrl;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _pulseCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1800),
@@ -50,7 +51,17 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (!_pulseCtrl.isAnimating) _pulseCtrl.repeat();
+    } else {
+      if (_pulseCtrl.isAnimating) _pulseCtrl.stop();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pulseCtrl.dispose();
     super.dispose();
   }

@@ -55,8 +55,8 @@ abstract class GameSessionController extends ChangeNotifier {
 /// - Live RTT latency tracking (`isLowNetwork` when RTT >= 900ms)
 class WorkerGameController extends GameSessionController {
   static const int _maxQueueSize = 25;
-  static const Duration _heartbeatInterval = Duration(seconds: 4);
-  static const Duration _staleTimeout = Duration(seconds: 28);
+  static const Duration _heartbeatInterval = Duration(seconds: 10);
+  static const Duration _staleTimeout = Duration(seconds: 32);
 
   final String workerBaseUrl;
   final String roomCode;

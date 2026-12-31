@@ -13,6 +13,7 @@ import '../services/stats_service.dart';
 import '../services/update_service.dart';
 import '../theme/shadow_theme.dart';
 import '../widgets/animated_mode_card.dart';
+import '../widgets/fluid_navigation.dart';
 import '../widgets/micro_interactions.dart';
 import '../widgets/update_sheet.dart';
 import 'how_it_works_sheet.dart';
@@ -31,6 +32,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   static const _prefPlayerId = 'shadowtag_player_id';
 
   final _nicknameController = TextEditingController(text: 'Shadow');
+  final _pageController = PageController();
+  final ValueNotifier<bool> _dockCompact = ValueNotifier<bool>(false);
+  final ValueNotifier<double> _pageOffset = ValueNotifier<double>(0.0);
 
   String _playerId = '';
   AgentStats _stats = const AgentStats();
@@ -39,6 +43,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _checkingNetwork = false;
   bool _probing = false;
   bool _openingRoom = false;
+  bool _menuExpanded = false;
+  double _lastScrollOffset = 0;
   int? _homePingMs;
   Timer? _networkTimer;
   int _tab = 0;
@@ -47,11 +53,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _pageController.addListener(() {
+      if (_pageController.hasClients && _pageController.position.hasContentDimensions) {
+        final p = _pageController.page;
+        if (p != null) {
+          _pageOffset.value = p.clamp(0.0, 1.0);
+        }
+      }
+    });
     _loadPrefsAndStats();
     _checkForAppUpdate();
     _checkConnectivity();
     _networkTimer = Timer.periodic(
-      const Duration(seconds: 6),
+      const Duration(seconds: 20),
       (_) => _checkConnectivity(),
     );
   }
@@ -61,7 +75,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _checkConnectivity();
       _networkTimer ??= Timer.periodic(
-        const Duration(seconds: 6),
+        const Duration(seconds: 20),
         (_) => _checkConnectivity(),
       );
     } else if (state == AppLifecycleState.paused ||
@@ -344,10 +358,84 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return '$m:$s';
   }
 
+  void _goToTab(int index) {
+    if (_menuExpanded) setState(() => _menuExpanded = false);
+    if (_dockCompact.value) _dockCompact.value = false;
+    if (_tab != index) {
+      setState(() => _tab = index);
+    }
+    _pageController.animateToPage(
+      index,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  bool _onVerticalScroll(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    final pixels = notification.metrics.pixels;
+    if (pixels <= 24) {
+      if (_dockCompact.value) _dockCompact.value = false;
+      _lastScrollOffset = pixels;
+      return false;
+    }
+    final delta = pixels - _lastScrollOffset;
+    if (delta > 14 && !_dockCompact.value) {
+      _dockCompact.value = true;
+      if (_menuExpanded) setState(() => _menuExpanded = false);
+    } else if (delta < -10 && _dockCompact.value) {
+      _dockCompact.value = false;
+    }
+    _lastScrollOffset = pixels;
+    return false;
+  }
+
+  List<QuickNavAction> get _quickMenuActions => [
+        QuickNavAction(
+          icon: Icons.add_location_alt_rounded,
+          label: 'Host Classic',
+          subtitle: 'Create a 6-digit room',
+          onTap: () => _hostGame(mode: GameMode.classic),
+        ),
+        QuickNavAction(
+          icon: Icons.casino_rounded,
+          label: 'Random Mode',
+          subtitle: 'Surprise match rules',
+          accent: ShadowTheme.warningAmber,
+          onTap: _hostRandomMode,
+        ),
+        QuickNavAction(
+          icon: Icons.pin_rounded,
+          label: 'Join with Code',
+          subtitle: 'Enter friend’s 6-digit code',
+          accent: ShadowTheme.runnerAccent,
+          onTap: _showJoinSheet,
+        ),
+        QuickNavAction(
+          icon: Icons.help_outline_rounded,
+          label: 'How it works',
+          subtitle: 'Quick 7-step guide',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const HowItWorksScreen(),
+            ),
+          ),
+        ),
+        QuickNavAction(
+          icon: Icons.settings_outlined,
+          label: 'Settings',
+          subtitle: 'Themes, logos & display',
+          onTap: _openSettings,
+        ),
+      ];
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _networkTimer?.cancel();
+    _pageController.dispose();
+    _dockCompact.dispose();
+    _pageOffset.dispose();
     _nicknameController.dispose();
     super.dispose();
   }
@@ -381,91 +469,214 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 320),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0, 0.02),
-                        end: Offset.zero,
-                      ).animate(anim),
-                      child: child,
-                    ),
-                  ),
-                  child: KeyedSubtree(
-                    key: ValueKey(_tab),
-                    child: _tab == 0 ? _buildPlayTab() : _buildYouTab(),
+                NotificationListener<ScrollNotification>(
+                  onNotification: _onVerticalScroll,
+                  child: PageView(
+                    controller: _pageController,
+                    onPageChanged: (index) {
+                      if (_tab != index) {
+                        HapticFeedback.selectionClick();
+                        setState(() {
+                          _tab = index;
+                          _menuExpanded = false;
+                        });
+                      }
+                      if (_dockCompact.value) _dockCompact.value = false;
+                    },
+                    children: [
+                      _buildPlayTab(),
+                      _buildYouTab(),
+                    ],
                   ),
                 ),
 
-                // Minimal 2-Tab Floating Bottom Pill Dock (Play | You)
+                if (_menuExpanded)
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => _menuExpanded = false),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        color: Colors.black.withValues(alpha: 0.36),
+                      ),
+                    ),
+                  ),
+
+                // Floating Pill Dock (Shrinks on scroll · Swipe-synced · Hold for shortcuts)
+                // paired with a morphing quick-menu orb (+).
                 Positioned(
-                  left: 56,
-                  right: 56,
+                  left: 20,
+                  right: 20,
                   bottom: 14,
                   child: SafeArea(
-                    child: ShadowTheme.isCrystalGlass
-                        ? GlassSurface(
-                            borderRadius: 36,
-                            padding: const EdgeInsets.all(6),
-                            blurSigma: 20,
-                            borderColor: ShadowTheme.borderBright,
-                            child: Row(
-                              children: [
-                                _DockItem(
-                                  icon: Icons.map_outlined,
-                                  label: 'Play',
-                                  selected: _tab == 0,
-                                  onTap: () => setState(() => _tab = 0),
-                                ),
-                                _DockItem(
-                                  icon: Icons.person_outline_rounded,
-                                  label: 'You',
-                                  initial: _effectiveNickname[0].toUpperCase(),
-                                  selected: _tab == 1,
-                                  onTap: () => setState(() => _tab = 1),
-                                ),
-                              ],
-                            ),
-                          )
-                        : Container(
-                            padding: const EdgeInsets.all(6),
-                            decoration: BoxDecoration(
-                              color: ShadowTheme.glass,
-                              borderRadius: BorderRadius.circular(36),
-                              border:
-                                  Border.all(color: ShadowTheme.borderBright),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(
-                                    alpha: ShadowTheme.isLight ? 0.14 : 0.45,
-                                  ),
-                                  blurRadius: 20,
-                                  offset: const Offset(0, 8),
-                                ),
-                              ],
-                            ),
-                            child: Row(
-                              children: [
-                                _DockItem(
-                                  icon: Icons.map_outlined,
-                                  label: 'Play',
-                                  selected: _tab == 0,
-                                  onTap: () => setState(() => _tab = 0),
-                                ),
-                                _DockItem(
-                                  icon: Icons.person_outline_rounded,
-                                  label: 'You',
-                                  initial: _effectiveNickname[0].toUpperCase(),
-                                  selected: _tab == 1,
-                                  onTap: () => setState(() => _tab = 1),
-                                ),
-                              ],
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _dockCompact,
+                      builder: (_, compact, __) {
+                        final playShortcuts = [
+                          QuickNavAction(
+                            icon: Icons.add_location_alt_rounded,
+                            label: 'Host Classic',
+                            subtitle: 'Start a fresh room right now',
+                            onTap: () => _hostGame(mode: GameMode.classic),
+                          ),
+                          QuickNavAction(
+                            icon: Icons.casino_rounded,
+                            label: 'Random Mode',
+                            subtitle: 'Mystery rules revealed in match',
+                            accent: ShadowTheme.warningAmber,
+                            onTap: _hostRandomMode,
+                          ),
+                          QuickNavAction(
+                            icon: Icons.pin_rounded,
+                            label: 'Join with Code',
+                            subtitle: 'Enter a friend’s 6-digit code',
+                            accent: ShadowTheme.runnerAccent,
+                            onTap: _showJoinSheet,
+                          ),
+                        ];
+                        final youShortcuts = [
+                          QuickNavAction(
+                            icon: Icons.edit_outlined,
+                            label: 'Edit Callsign',
+                            subtitle: 'Current: $_effectiveNickname',
+                            onTap: _editNicknameDialog,
+                          ),
+                          QuickNavAction(
+                            icon: Icons.settings_outlined,
+                            label: 'Settings & Themes',
+                            subtitle: 'Switch theme, logo or display Hz',
+                            onTap: _openSettings,
+                          ),
+                          QuickNavAction(
+                            icon: Icons.help_outline_rounded,
+                            label: 'How it works',
+                            subtitle: '7-step quick game guide',
+                            accent: ShadowTheme.runnerAccent,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const HowItWorksScreen(),
+                              ),
                             ),
                           ),
+                        ];
+
+                        final dockInner = SizedBox(
+                          height: compact ? 42 : 50,
+                          child: Stack(
+                            children: [
+                              ValueListenableBuilder<double>(
+                                valueListenable: _pageOffset,
+                                builder: (_, page, __) {
+                                  final alignX = -1.0 + (page * 2.0);
+                                  return Align(
+                                    alignment: Alignment(alignX, 0),
+                                    child: FractionallySizedBox(
+                                      widthFactor: 0.5,
+                                      heightFactor: 1.0,
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: ShadowTheme.signalRedSoft,
+                                          borderRadius:
+                                              BorderRadius.circular(28),
+                                          border: Border.all(
+                                            color: ShadowTheme.signalRed
+                                                .withValues(alpha: 0.34),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              Row(
+                                children: [
+                                  _DockItem(
+                                    icon: Icons.map_outlined,
+                                    activeIcon: Icons.map_rounded,
+                                    label: 'Play',
+                                    selected: _tab == 0,
+                                    compact: compact,
+                                    onTap: () => _goToTab(0),
+                                    onLongPress: () => showDockShortcutsSheet(
+                                      context,
+                                      title: 'Play Shortcuts',
+                                      actions: playShortcuts,
+                                    ),
+                                  ),
+                                  _DockItem(
+                                    icon: Icons.person_outline_rounded,
+                                    activeIcon: Icons.person_rounded,
+                                    label: 'You',
+                                    initial: _effectiveNickname[0].toUpperCase(),
+                                    selected: _tab == 1,
+                                    compact: compact,
+                                    onTap: () => _goToTab(1),
+                                    onLongPress: () => showDockShortcutsSheet(
+                                      context,
+                                      title: 'Profile Shortcuts',
+                                      actions: youShortcuts,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+
+                        final dockPill = AnimatedContainer(
+                          duration: const Duration(milliseconds: 240),
+                          curve: Curves.easeOutCubic,
+                          width: compact ? 132 : 216,
+                          child: ShadowTheme.isCrystalGlass
+                              ? GlassSurface(
+                                  borderRadius: 36,
+                                  padding: EdgeInsets.all(compact ? 4 : 5),
+                                  blurSigma: 14,
+                                  borderColor: ShadowTheme.borderBright,
+                                  child: dockInner,
+                                )
+                              : Container(
+                                  padding: EdgeInsets.all(compact ? 4 : 5),
+                                  decoration: BoxDecoration(
+                                    color: ShadowTheme.glass,
+                                    borderRadius: BorderRadius.circular(36),
+                                    border: Border.all(
+                                      color: ShadowTheme.borderBright,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: ShadowTheme.isLight
+                                              ? 0.14
+                                              : 0.45,
+                                        ),
+                                        blurRadius: 20,
+                                        offset: const Offset(0, 8),
+                                      ),
+                                    ],
+                                  ),
+                                  child: dockInner,
+                                ),
+                        );
+
+                        return Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            dockPill,
+                            const SizedBox(width: 10),
+                            MorphingQuickMenu(
+                              expanded: _menuExpanded,
+                              compact: compact,
+                              actions: _quickMenuActions,
+                              onToggle: () => setState(
+                                () => _menuExpanded = !_menuExpanded,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
                   ),
                 ),
               ],
@@ -480,74 +691,98 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _buildPlayTab() {
     return SafeArea(
       bottom: false,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 110),
-        children: [
-          Row(
-            children: [
-              const _LivePulseRadar(),
-              const SizedBox(width: 8),
-              Text(
-                'SHADOWTAG',
-                style: ShadowTheme.brandFont(size: 18, letterSpacing: 1.8),
-              ),
-              const Spacer(),
-              PingBadge(
-                latencyMs: _homePingMs,
-                connected: !_isOffline,
-                onTap: () => _checkConnectivity(showSpinner: true),
-              ),
-              if (_fitnessEnabled) ...[
-                const SizedBox(width: 6),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.25),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(
-                        Icons.directions_run_rounded,
-                        size: 14,
-                        color: ShadowTheme.fitnessLime,
-                      ),
-                      SizedBox(width: 4),
-                      Text(
-                        'FIT',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w900,
+      child: CustomScrollView(
+        slivers: [
+          SliverAppBar(
+            pinned: true,
+            automaticallyImplyLeading: false,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            backgroundColor: ShadowTheme.isGlass
+                ? Colors.transparent
+                : ShadowTheme.playCanvasBg.withValues(alpha: 0.94),
+            expandedHeight: 168,
+            toolbarHeight: 56,
+            titleSpacing: 20,
+            title: Row(
+              children: [
+                const _LivePulseRadar(),
+                const SizedBox(width: 8),
+                Text(
+                  'SHADOWTAG',
+                  style: ShadowTheme.brandFont(size: 18, letterSpacing: 1.8),
+                ),
+                const Spacer(),
+                PingBadge(
+                  latencyMs: _homePingMs,
+                  connected: !_isOffline,
+                  onTap: () => _checkConnectivity(showSpinner: true),
+                ),
+                if (_fitnessEnabled) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.25),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(
+                          Icons.directions_run_rounded,
+                          size: 14,
                           color: ShadowTheme.fitnessLime,
                         ),
-                      ),
-                    ],
+                        SizedBox(width: 4),
+                        Text(
+                          'FIT',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
+                            color: ShadowTheme.fitnessLime,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            flexibleSpace: FlexibleSpaceBar(
+              collapseMode: CollapseMode.parallax,
+              background: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 62, 20, 6),
+                child: Align(
+                  alignment: Alignment.bottomLeft,
+                  child: Text(
+                    'Hi,\n$_effectiveNickname.',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: ShadowTheme.heroFont(
+                      size: 44,
+                      color: ShadowTheme.textPrimary,
+                      height: 0.96,
+                      letterSpacing: -1.6,
+                    ),
                   ),
                 ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 18),
-          Text(
-            'Hi,\n$_effectiveNickname.',
-            style: ShadowTheme.heroFont(
-              size: 46,
-              color: ShadowTheme.textPrimary,
-              height: 0.96,
-              letterSpacing: -1.6,
+              ),
             ),
           ),
-          const SizedBox(height: 12),
-          Text(
-            'Host a game or grab a 6-digit\ncode from a friend.',
-            style: ShadowTheme.bodyFont(
-              size: 16,
-              weight: FontWeight.w600,
-              color: ShadowTheme.textSecondary,
-              height: 1.3,
-            ),
-          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 120),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
+                Text(
+                  'Host a game or grab a 6-digit\ncode from a friend.',
+                  style: ShadowTheme.bodyFont(
+                    size: 16,
+                    weight: FontWeight.w600,
+                    color: ShadowTheme.textSecondary,
+                    height: 1.3,
+                  ),
+                ),
           const SizedBox(height: 18),
 
           if (_isOffline) ...[
@@ -723,6 +958,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ),
           ),
+              ]),
+            ),
+          ),
         ],
       ),
     );
@@ -736,26 +974,56 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     return SafeArea(
       bottom: false,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 110),
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'You.',
-                style: ShadowTheme.heroFont(size: 32, letterSpacing: -1.0),
+      child: CustomScrollView(
+        slivers: [
+          SliverAppBar(
+            pinned: true,
+            automaticallyImplyLeading: false,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            backgroundColor: ShadowTheme.isGlass
+                ? Colors.transparent
+                : ShadowTheme.bg.withValues(alpha: 0.94),
+            expandedHeight: 112,
+            toolbarHeight: 56,
+            titleSpacing: 20,
+            title: Text(
+              _effectiveNickname,
+              style: ShadowTheme.modeTitleFont(
+                size: 18,
+                color: ShadowTheme.textPrimary,
               ),
-              IconButton(
-                onPressed: _openSettings,
-                icon: const Icon(Icons.settings_outlined),
-                style: IconButton.styleFrom(
-                  backgroundColor: ShadowTheme.surfaceElevated,
+            ),
+            actions: [
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: IconButton(
+                  onPressed: _openSettings,
+                  icon: const Icon(Icons.settings_outlined),
+                  style: IconButton.styleFrom(
+                    backgroundColor: ShadowTheme.surfaceElevated,
+                  ),
                 ),
               ),
             ],
+            flexibleSpace: FlexibleSpaceBar(
+              collapseMode: CollapseMode.parallax,
+              background: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 58, 20, 6),
+                child: Align(
+                  alignment: Alignment.bottomLeft,
+                  child: Text(
+                    'You.',
+                    style: ShadowTheme.heroFont(size: 38, letterSpacing: -1.2),
+                  ),
+                ),
+              ),
+            ),
           ),
-          const SizedBox(height: 14),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 120),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
 
           // Profile + 2×3 hairline stats grid
           TacticalPanel(
@@ -904,6 +1172,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ),
           ),
+              ]),
+            ),
+          ),
         ],
       ),
     );
@@ -912,76 +1183,101 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
 class _DockItem extends StatelessWidget {
   final IconData icon;
+  final IconData activeIcon;
   final String label;
   final bool selected;
+  final bool compact;
   final String? initial;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   const _DockItem({
     required this.icon,
+    required this.activeIcon,
     required this.label,
     required this.selected,
+    required this.compact,
     this.initial,
     required this.onTap,
+    this.onLongPress,
   });
 
   @override
   Widget build(BuildContext context) {
     final color = selected ? ShadowTheme.signalRed : ShadowTheme.textSecondary;
     return Expanded(
-      child: TactilePress(
-        onTap: onTap,
-        scaleDown: 0.94,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 240),
-          curve: Curves.easeOutBack,
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          decoration: BoxDecoration(
-            color: selected
-                ? ShadowTheme.signalRedSoft
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(28),
-            border: selected
-                ? Border.all(
-                    color: ShadowTheme.signalRed.withValues(alpha: 0.32),
-                  )
-                : null,
-          ),
-          child: AnimatedScale(
-            scale: selected ? 1.05 : 0.95,
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutBack,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (initial != null)
-                  CircleAvatar(
-                    radius: 10,
-                    backgroundColor:
-                        selected ? ShadowTheme.signalRed : ShadowTheme.borderBright,
-                    child: Text(
-                      initial!,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w900,
-                        color: selected
-                            ? ShadowTheme.onAccent
-                            : ShadowTheme.textPrimary,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPress: onLongPress,
+        child: TactilePress(
+          onTap: onTap,
+          scaleDown: 0.92,
+          child: Center(
+            child: AnimatedScale(
+              scale: selected ? 1.06 : 0.94,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutBack,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (initial != null)
+                    CircleAvatar(
+                      radius: compact ? 11 : 10,
+                      backgroundColor: selected
+                          ? ShadowTheme.signalRed
+                          : ShadowTheme.borderBright,
+                      child: Text(
+                        initial!,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                          color: selected
+                              ? ShadowTheme.onAccent
+                              : ShadowTheme.textPrimary,
+                        ),
+                      ),
+                    )
+                  else
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      transitionBuilder: (child, anim) => ScaleTransition(
+                        scale: Tween<double>(begin: 0.72, end: 1.0).animate(
+                          CurvedAnimation(
+                            parent: anim,
+                            curve: Curves.easeOutBack,
+                          ),
+                        ),
+                        child: FadeTransition(opacity: anim, child: child),
+                      ),
+                      child: Icon(
+                        selected ? activeIcon : icon,
+                        key: ValueKey(selected),
+                        size: compact ? 22 : 20,
+                        color: color,
                       ),
                     ),
-                  )
-                else
-                  Icon(icon, size: 20, color: color),
-                const SizedBox(height: 2),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: color,
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    child: compact
+                        ? const SizedBox.shrink()
+                        : Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: selected
+                                    ? FontWeight.w800
+                                    : FontWeight.w600,
+                                color: color,
+                              ),
+                            ),
+                          ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
