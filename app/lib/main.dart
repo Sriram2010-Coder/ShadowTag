@@ -106,15 +106,29 @@ class ShadowTagApp extends StatelessWidget {
                                   ),
                                 ),
                                 const SizedBox(width: 9),
-                                Text(
-                                  dl.progress > 0
-                                      ? 'Updating ${dl.release!.tagName} · $pct%'
-                                      : 'Downloading ${dl.release!.tagName}…',
-                                  style: ShadowTheme.badgeFont(
-                                    size: 11,
-                                    letterSpacing: 0.8,
-                                    color: ShadowTheme.textPrimary,
-                                  ),
+                                Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      dl.progress > 0
+                                          ? 'Updating ${dl.release!.tagName} · $pct%'
+                                          : 'Downloading ${dl.release!.tagName}…',
+                                      style: ShadowTheme.badgeFont(
+                                        size: 11,
+                                        letterSpacing: 0.8,
+                                        color: ShadowTheme.textPrimary,
+                                      ),
+                                    ),
+                                    Text(
+                                      "Tap to view what's changed",
+                                      style: ShadowTheme.bodyFont(
+                                        size: 10,
+                                        color: ShadowTheme.textSecondary,
+                                        height: 1.15,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),

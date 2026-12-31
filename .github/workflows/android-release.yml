@@ -26,6 +26,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Java 17
@@ -96,10 +97,34 @@ jobs:
             dist/*.apk
             dist/SHA256SUMS.txt
 
+      - name: Generate release notes from git commits
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          CUR_TAG="${GITHUB_REF_NAME}"
+          PREV_TAG="$(git tag --sort=-v:refname | grep -Fxv "$CUR_TAG" | head -n 1 || true)"
+          mkdir -p ../dist
+          {
+            echo "## What's Changed in ${CUR_TAG}"
+            echo ""
+            if [[ -n "$PREV_TAG" ]]; then
+              git log --no-merges --pretty=format:"- %s" "${PREV_TAG}..HEAD"
+            else
+              git log --no-merges -n 10 --pretty=format:"- %s"
+            fi
+            echo ""
+            echo ""
+            echo "### Downloads"
+            echo "- Signed Android APK (verified with \`apksigner\` and \`SHA256SUMS.txt\`)"
+          } > ../dist/RELEASE_NOTES.md
+          cat ../dist/RELEASE_NOTES.md
+
       - name: Attach signed APK and SHA256SUMS.txt to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          body_path: dist/RELEASE_NOTES.md
+          generate_release_notes: true
           files: |
             dist/*.apk
             dist/SHA256SUMS.txt

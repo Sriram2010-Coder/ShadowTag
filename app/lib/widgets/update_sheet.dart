@@ -226,7 +226,9 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    "WHAT'S NEW",
+                    downloading
+                        ? "WHAT'S CHANGED IN ${widget.release.versionTag}"
+                        : "WHAT'S NEW",
                     style: ShadowTheme.badgeFont(
                       size: 10.5,
                       letterSpacing: 1.3,
@@ -234,15 +236,25 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                     ),
                   ),
                   const SizedBox(height: 8),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 160),
-                    child: SingleChildScrollView(
-                      child: Text(
-                        widget.release.notes,
-                        style: ShadowTheme.bodyFont(
-                          size: 13.5,
-                          color: ShadowTheme.textPrimary,
-                          height: 1.45,
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: ShadowTheme.surfaceElevated.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: ShadowTheme.border),
+                    ),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 190),
+                      child: SingleChildScrollView(
+                        child: Text(
+                          widget.release.notes.trim().isNotEmpty
+                              ? widget.release.notes.trim()
+                              : 'Performance improvements, stability fixes, and the latest ShadowTag updates.',
+                          style: ShadowTheme.bodyFont(
+                            size: 13.5,
+                            color: ShadowTheme.textPrimary,
+                            height: 1.48,
+                          ),
                         ),
                       ),
                     ),
@@ -263,8 +275,8 @@ class _UpdateNotificationSheetState extends State<_UpdateNotificationSheet>
                     const SizedBox(height: 6),
                     Text(
                       progress > 0
-                          ? 'Downloading in background… ${(progress * 100).round()}%'
-                          : 'Connecting…',
+                          ? 'Downloading ${widget.release.versionTag}… ${(progress * 100).round()}%'
+                          : 'Connecting to GitHub Releases…',
                       textAlign: TextAlign.center,
                       style: ShadowTheme.monoFont(
                         size: 12,
