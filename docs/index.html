@@ -153,7 +153,45 @@
       border: 1px solid var(--border-hi);
       box-shadow: 0 18px 46px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.12);
       pointer-events: auto;
-      transition: background 0.45s ease, border-color 0.4s ease;
+      transition: background 0.45s ease, border-color 0.4s ease, max-width 0.35s cubic-bezier(0.22, 1, 0.36, 1), padding 0.3s ease;
+    }
+    body.nav-compact nav {
+      max-width: 1080px;
+      padding: 6px 10px 6px 14px;
+      box-shadow: 0 22px 52px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    }
+    /* Morphing FAB Quick-Action Menu (#3 Grows into a menu) */
+    #fab-wrap {
+      position: fixed; right: 20px; bottom: 20px; z-index: 98;
+      display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
+    }
+    #fab-card {
+      width: 248px; padding: 14px; border-radius: 22px;
+      background: var(--surface-strong); border: 1px solid var(--border-hi);
+      box-shadow: var(--shadow); display: none; flex-direction: column; gap: 10px;
+      transform-origin: bottom right;
+    }
+    #fab-wrap.open #fab-card { display: flex; animation: popIn 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
+    #fab-btn {
+      width: 54px; height: 54px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.24);
+      background: var(--accent); color: var(--on-accent); font-size: 26px; font-weight: 400;
+      cursor: pointer; display: grid; place-items: center;
+      box-shadow: 0 14px 36px var(--accent-soft);
+      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), background 0.25s ease;
+    }
+    #fab-btn:hover { transform: scale(1.06); }
+    #fab-wrap.open #fab-btn { background: #ff4d5a; color: #ffffff; transform: rotate(45deg); }
+    .golden-box {
+      margin-top: 20px; padding: 16px; border-radius: 18px;
+      background: var(--surface-soft); border: 1px solid var(--border);
+    }
+    .golden-flex { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin-top: 12px; }
+    #golden-wheel { cursor: crosshair; border-radius: 50%; touch-action: none; flex-shrink: 0; }
+    .token-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
+    .token-pill {
+      padding: 8px 6px; border-radius: 10px; text-align: center;
+      font-family: "JetBrains Mono", monospace; font-size: 10px; font-weight: 800;
+      border: 1px solid rgba(255, 255, 255, 0.2);
     }
     .brand {
       display: inline-flex; align-items: center; gap: 10px;
@@ -475,10 +513,10 @@
       .grid-3, .grid-2, .swatch-grid, .finish-row, .stat-3 { grid-template-columns: 1fr; }
       .logo-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
       .footer-inner { grid-template-columns: 1fr; }
-      #floating-hud { left: 10px; right: 10px; bottom: 10px; justify-content: space-between; gap: 5px; }
-      .mood-btn { padding: 4px 7px; font-size: 9px; }
-      .hud-pill { padding: 7px 10px; font-size: 9.5px; }
-      .stats-pop { left: 10px; right: 10px; width: auto; bottom: 56px; }
+      #fab-wrap { right: 14px; bottom: 14px; }
+      #fab-btn { width: 48px; height: 48px; font-size: 24px; }
+      .stats-pop { left: 10px; right: 10px; width: auto; bottom: 72px; }
+      .token-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     @media (prefers-reduced-motion: reduce) {
       #webgl, .marquee-track, .sweep-mini, .ping-ring, .poster-emblem, .status-pill i, .btn, .panel, .reveal { transition: none !important; animation: none !important; opacity: 1 !important; transform: none !important; }
@@ -508,18 +546,22 @@
     <button class="hud-pill primary" id="exit-orbit-btn" type="button">Exit Orbit (Esc)</button>
   </div>
 
-  <!-- Compact Floating Dock: Atmospheric Lighting Mood + 360° Orbit + Pulse Scan + Telemetry -->
-  <div id="floating-hud">
-    <div class="hud-group" role="group" aria-label="Sky lighting mood">
-      <button class="mood-btn active" data-mood="twilight" type="button">NIGHT</button>
-      <button class="mood-btn" data-mood="golden" type="button">GOLDEN</button>
-      <button class="mood-btn" data-mood="day" type="button">DAY</button>
+  <!-- Morphing Quick-Action Menu (#3 Grows into a menu with coral X!) -->
+  <div id="fab-wrap">
+    <div id="fab-card">
+      <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.12em;color:var(--accent);">SKY LIGHTING MOOD</div>
+      <div class="hud-group" role="group" aria-label="Sky lighting mood" style="width:100%;justify-content:space-between;">
+        <button class="mood-btn active" style="flex:1;" data-mood="twilight" type="button">NIGHT</button>
+        <button class="mood-btn" style="flex:1;" data-mood="golden" type="button">GOLDEN</button>
+        <button class="mood-btn" style="flex:1;" data-mood="day" type="button">DAY</button>
+      </div>
+      <button class="hud-pill" id="toggle-orbit-btn" type="button" style="width:100%;justify-content:center;">⟳ 360° Free Orbit</button>
+      <button class="hud-pill primary" id="hud-pulse-btn" type="button" style="width:100%;justify-content:center;">◉ Fire Pulse Scan</button>
+      <button class="hud-pill" id="toggle-stats-btn" type="button" style="width:100%;justify-content:center;"><i></i><span id="fps-chip">60 FPS</span> · Telemetry</button>
     </div>
-    <button class="hud-pill" id="toggle-orbit-btn" type="button">⟳ Orbit</button>
-    <button class="hud-pill primary" id="hud-pulse-btn" type="button">◉ Pulse</button>
-    <button class="hud-pill hide-sm" id="toggle-stats-btn" type="button"><i></i><span id="fps-chip">60 FPS</span></button>
+    <button id="fab-btn" type="button" aria-label="Open 3D quick menu">+</button>
   </div>
-  <div class="stats-pop" id="stats-pop">
+  <div class="stats-pop" id="stats-pop" style="right:280px;bottom:20px;">
     <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.12em;color:var(--accent);margin-bottom:8px;">LIVE WEBGL2 TELEMETRY</div>
     <div class="stats-row"><span>FPS</span><b id="st-fps">—</b></div>
     <div class="stats-row"><span>Draw Calls (&lt;100)</span><b id="st-calls">—</b></div>
@@ -774,6 +816,26 @@
             <span class="pill-tag" id="active-logo-lbl">logo_13.png</span>
           </div>
           <div class="logo-grid" id="logo-picks"></div>
+
+          <!-- Video 1: Interactive 38% Golden Ratio Phyllotaxis Spiral Color Wheel -->
+          <div class="golden-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <span style="font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:800;color:var(--accent);letter-spacing:0.1em;text-transform:uppercase;">38% Golden Ratio Wheel</span>
+              <span class="pill-tag" id="golden-formula">H + 137.5°</span>
+            </div>
+            <div class="golden-flex">
+              <canvas id="golden-wheel" width="168" height="168" aria-label="Interactive golden-angle phyllotaxis color wheel"></canvas>
+              <div style="flex:1;min-width:190px;">
+                <p style="font-size:12.5px;color:var(--muted);">Click or drag any dot on the spiral. One color generates Accent (hue + 38%), Light (38% sat), and Dark (38% brightness) across the whole 3D city.</p>
+                <div class="token-row" id="golden-tokens">
+                  <div class="token-pill" id="tok-main">MAIN</div>
+                  <div class="token-pill" id="tok-accent">ACCENT</div>
+                  <div class="token-pill" id="tok-light">LIGHT</div>
+                  <div class="token-pill" id="tok-dark">DARK</div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="phone-mock" aria-label="Live ShadowTag app HUD theme preview">
@@ -785,7 +847,12 @@
                 <div id="mock-theme-sub" style="font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--muted);">Obsidian Stealth · 0% blur</div>
               </div>
             </div>
-            <span class="ver-pill">v3.6.0</span>
+            <!-- Dashed 38% Circular Gauge from Video 1 -->
+            <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
+              <circle cx="22" cy="22" r="18" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="2.5" stroke-dasharray="3 4"/>
+              <circle id="mock-gauge-arc" cx="22" cy="22" r="18" fill="none" stroke="var(--accent)" stroke-width="2.6" stroke-dasharray="43 113" stroke-linecap="round" transform="rotate(-90 22 22)"/>
+              <text x="22" y="25.5" text-anchor="middle" fill="var(--text)" font-size="9.5" font-weight="800" font-family="JetBrains Mono,monospace">38%</text>
+            </svg>
           </div>
           <div class="phone-radar"><div class="sweep-mini"></div><span class="ping-ring"></span><span class="pin-dot"></span></div>
           <div class="stat-3">
@@ -1155,9 +1222,95 @@
     });
     document.getElementById('hud-pulse-btn').addEventListener('click', () => threePulseHook());
     document.querySelectorAll('[data-trigger-pulse]').forEach(b => b.addEventListener('click', () => threePulseHook()));
-    document.getElementById('toggle-orbit-btn').addEventListener('click', () => threeOrbitToggle(true));
+    document.getElementById('toggle-orbit-btn').addEventListener('click', () => { document.getElementById('fab-wrap').classList.remove('open'); threeOrbitToggle(true); });
     document.getElementById('hero-orbit-btn').addEventListener('click', () => threeOrbitToggle(true));
     document.getElementById('exit-orbit-btn').addEventListener('click', () => threeOrbitToggle(false));
+    document.getElementById('fab-btn').addEventListener('click', () => document.getElementById('fab-wrap').classList.toggle('open'));
+
+    // Shrink-on-scroll floating navbar (#1 Shrinks on scroll!)
+    window.addEventListener('scroll', () => {
+      document.body.classList.toggle('nav-compact', window.scrollY > 56);
+    }, { passive: true });
+
+    // Interactive 38% Golden Ratio Phyllotaxis Spiral Color Wheel (Video 1!)
+    (function initGoldenWheel() {
+      const cv = document.getElementById('golden-wheel');
+      if (!cv) return;
+      const ctx = cv.getContext('2d');
+      const W = cv.width, H = cv.height, cx = W / 2, cy = H / 2, maxR = W / 2 - 12;
+      const GOLDEN_DEG = 137.507764, GOLDEN_RAD = GOLDEN_DEG * Math.PI / 180, RATIO = 0.381966;
+
+      function hslToHex(h, s, l) {
+        h = ((h % 360) + 360) % 360;
+        const c = (1 - Math.abs(2 * l - 1)) * s;
+        const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+        const m = l - c / 2;
+        let r = 0, g = 0, b = 0;
+        if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; }
+        else if (h < 180) { g = c; b = x; } else if (h < 240) { g = x; b = c; }
+        else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+        const h2 = v => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+        return `#${h2(r)}${h2(g)}${h2(b)}`;
+      }
+      function drawWheel(hue, applyLive) {
+        ctx.clearRect(0, 0, W, H);
+        const start = hue * Math.PI / 180;
+        // 38% radial wedge
+        ctx.fillStyle = 'rgba(255,255,255,0.10)';
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, maxR + 5, start, start + GOLDEN_RAD); ctx.closePath(); ctx.fill();
+        // 170 phyllotaxis spiral dots
+        for (let i = 1; i <= 170; i++) {
+          const f = i / 170, r = Math.sqrt(f) * maxR, t = i * GOLDEN_RAD;
+          const dh = (t * 180 / Math.PI) % 360;
+          ctx.fillStyle = hslToHex(dh, 0.4 + f * 0.56, 0.52);
+          ctx.beginPath(); ctx.arc(cx + Math.cos(t) * r, cy + Math.sin(t) * r, 2.1 + f * 2.1, 0, Math.PI * 2); ctx.fill();
+        }
+        // Arc + white endpoint nodes
+        ctx.strokeStyle = 'rgba(255,255,255,0.88)'; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(cx, cy, maxR + 5, start, start + GOLDEN_RAD); ctx.stroke();
+        const pts = [[start, hue], [start + GOLDEN_RAD, (hue + GOLDEN_DEG) % 360]];
+        pts.forEach(([ang, ph]) => {
+          const px = cx + Math.cos(ang) * (maxR + 5), py = cy + Math.sin(ang) * (maxR + 5);
+          ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px, py, 5, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = hslToHex(ph, 0.9, 0.54); ctx.beginPath(); ctx.arc(px, py, 2.8, 0, Math.PI * 2); ctx.fill();
+        });
+        const cMain = hslToHex(hue, 0.88, 0.54);
+        const cAcc = hslToHex(hue + GOLDEN_DEG, 0.90, 0.54);
+        const cLight = hslToHex(hue, 0.88 * RATIO, 0.78);
+        const cDark = hslToHex(hue, 0.78, 0.16);
+        const lum = hex => { const v = parseInt(hex.slice(1), 16); return (0.299 * ((v >> 16) & 255) + 0.587 * ((v >> 8) & 255) + 0.114 * (v & 255)) / 255; };
+        const fgFor = hex => (lum(hex) > 0.55 ? '#0a0d0c' : '#ffffff');
+        const setTok = (id, lbl, bg) => { const el = document.getElementById(id); if (el) { el.textContent = `${lbl} ${bg}`; el.style.background = bg; el.style.color = fgFor(bg); } };
+        setTok('tok-main', 'M', cMain);
+        setTok('tok-accent', 'A', cAcc);
+        setTok('tok-light', 'L', cLight);
+        setTok('tok-dark', 'D', cDark);
+        const gf = document.getElementById('golden-formula');
+        if (gf) gf.textContent = `${Math.round(hue)}° + 137.5° = ${Math.round((hue + GOLDEN_DEG) % 360)}°`;
+        if (applyLive) {
+          applyTheme({
+            id: 'golden_custom', name: '38% Golden',
+            bg: '#060912', skyTop: '#04070e', skyHor: cDark, sun: cLight,
+            surface: 'rgba(10,14,24,0.74)', strong: 'rgba(10,14,24,0.88)', solid: '#0e1422',
+            text: '#f8fafc', muted: cLight, accent: cAcc, onAccent: '#0a0d0c',
+            border: 'rgba(255,255,255,0.13)', borderHi: 'rgba(255,255,255,0.30)',
+            stroke: cLight, soft: 'rgba(255,255,255,0.12)', light: false
+          });
+        }
+      }
+      drawWheel(216, false);
+      let dragging = false;
+      const pick = (e) => {
+        const rect = cv.getBoundingClientRect();
+        const x = (e.clientX - rect.left) - rect.width / 2;
+        const y = (e.clientY - rect.top) - rect.height / 2;
+        const hue = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+        drawWheel(hue, true);
+      };
+      cv.addEventListener('pointerdown', (e) => { dragging = true; pick(e); });
+      window.addEventListener('pointermove', (e) => { if (dragging) pick(e); });
+      window.addEventListener('pointerup', () => { dragging = false; });
+    })();
     document.getElementById('toggle-stats-btn').addEventListener('click', () => document.getElementById('stats-pop').classList.toggle('open'));
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') { closeModal(); threeOrbitToggle(false); document.getElementById('stats-pop').classList.remove('open'); }
@@ -1699,7 +1852,7 @@
       };
       if (!isMobile && !reduceMotion) window.addEventListener('pointermove', e => updatePointer(e.clientX, e.clientY), { passive: true });
       window.addEventListener('pointerdown', (e) => {
-        if (!orbitMode && e.target.closest('a,button,input,select,.panel,.modal-card,header,#floating-hud,.stats-pop')) return;
+        if (!orbitMode && e.target.closest('a,button,input,select,.panel,.modal-card,header,#fab-wrap,.stats-pop')) return;
         updatePointer(e.clientX, e.clientY);
         raycaster.setFromCamera(pointer, camera);
         const hits = raycaster.intersectObjects(clickables, false);
