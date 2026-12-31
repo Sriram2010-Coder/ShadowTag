@@ -4,1504 +4,799 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ShadowTag — Real-World GPS Hide &amp; Seek</title>
-  <meta name="description" content="Turn your city, park, or campus into a live GPS tactical arena. 5+1 game modes, custom drawn zones, QR tagging, and team walkie-talkie." />
-  <link rel="icon" type="image/png" href="logo.png?v=2" />
-  <link rel="apple-touch-icon" href="logo.png?v=2" />
-  <meta property="og:image" content="https://shadowtag-play.pages.dev/logo.png?v=2" />
+  <meta name="description" content="Turn your city, park, or campus into a live GPS tactical arena. 5 game modes, custom drawn zones, Hybrid 3-Tier tagging, team radio, 8 logos, and 9 themes." />
+  <meta property="og:title" content="ShadowTag — Real-World GPS Hide &amp; Seek" />
+  <meta property="og:description" content="Turn your city, park, or campus into a live GPS tactical arena. Direct Android APK, no accounts required." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="https://sriram2010-coder.github.io/ShadowTag/logo_13.png" />
+  <link rel="icon" type="image/png" href="logo_13.png" />
+  <link rel="apple-touch-icon" href="logo_13.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Black+Ops+One&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
+
+  <!-- Three.js r186 ES module import map (no bundler required) -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/"
+      }
+    }
+  </script>
+
   <style>
     :root {
-      --red: #FF2E23;
-      --red-soft: rgba(255, 46, 35, 0.12);
-      --bg: #090707;
-      --surface: rgba(21, 17, 16, 0.78);
-      --surface-2: rgba(30, 24, 23, 0.9);
-      --border: rgba(255, 255, 255, 0.075);
-      --border-hi: rgba(255, 255, 255, 0.16);
-      --text: #FAF7F5;
-      --muted: #9D908B;
-      --mint: #2EE59D;
-      --amber: #FFB703;
-      --violet: #A78BFA;
-      --cyan: #22D3EE;
-      --lime: #B8FF3B;
+      --bg: #07080b;
+      --surface: rgba(14, 16, 23, 0.84);
+      --surface-solid: #0f1219;
+      --surface-soft: rgba(255, 255, 255, 0.045);
+      --border: rgba(255, 255, 255, 0.11);
+      --border-hi: rgba(255, 255, 255, 0.22);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #ff2d46;
+      --accent-soft: rgba(255, 45, 70, 0.14);
+      --on-accent: #ffffff;
+      --runner: #2ee59d;
+      --hunter: #ff2d46;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    html { scroll-behavior: smooth; }
+    html { scroll-behavior: auto; background: var(--bg); }
     body {
       background: var(--bg);
       color: var(--text);
-      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-      line-height: 1.6;
+      font-family: "Inter", system-ui, -apple-system, sans-serif;
+      line-height: 1.55;
       overflow-x: hidden;
       -webkit-font-smoothing: antialiased;
+      transition: background 0.45s ease, color 0.45s ease;
     }
 
-    /* Scroll progress hairline */
+    /* Fixed full-screen 3D canvas — NEVER scrolls, pointer-events: none so HTML stays clickable */
+    #webgl {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 0;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.85s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    #webgl.ready { opacity: 1; }
+
+    /* Instant poster fallback visible before WebGL loads or if WebGL is unavailable */
+    #poster-fallback {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at 68% 48%, var(--accent-soft) 0%, transparent 48%), var(--bg);
+      transition: opacity 0.85s ease;
+    }
+    body.webgl-ready #poster-fallback { opacity: 0; }
+    .no-webgl #webgl { display: none !important; }
+    .no-webgl #poster-fallback { opacity: 1 !important; }
+    .poster-ring {
+      position: absolute;
+      right: 10vw;
+      width: min(460px, 60vw);
+      aspect-ratio: 1;
+      border-radius: 50%;
+      border: 1.5px solid var(--border-hi);
+      box-shadow: 0 0 120px var(--accent-soft);
+      display: grid;
+      place-items: center;
+    }
+    .poster-ring img { width: 36%; height: 36%; object-fit: contain; opacity: 0.72; }
+
+    /* Top scroll progress hairline */
     #scroll-progress {
       position: fixed;
       top: 0; left: 0;
-      height: 2px;
-      width: 0%;
-      background: linear-gradient(90deg, var(--red), var(--amber), var(--mint));
-      z-index: 200;
-    }
-
-    /* Subtle atmospheric dot field + twin soft auroras */
-    .bg-dots {
-      position: fixed;
-      inset: 0;
-      background-image: radial-gradient(rgba(255,255,255,0.06) 1px, transparent 1px);
-      background-size: 38px 38px;
-      mask-image: radial-gradient(ellipse 85% 75% at 50% 25%, #000 10%, transparent 88%);
+      width: 100%; height: 3px;
+      background: var(--accent);
+      transform-origin: left center;
+      transform: scaleX(0);
+      z-index: 120;
       pointer-events: none;
-      z-index: 0;
-    }
-    .aurora {
-      position: fixed;
-      border-radius: 50%;
-      filter: blur(140px);
-      pointer-events: none;
-      z-index: 0;
-      animation: auroraDrift 20s ease-in-out infinite alternate;
-    }
-    .aurora.a1 { width: 620px; height: 620px; background: rgba(255,46,35,0.20); top: -240px; right: -140px; }
-    .aurora.a2 { width: 520px; height: 520px; background: rgba(124,58,237,0.12); bottom: -200px; left: -160px; animation-delay: -10s; }
-    @keyframes auroraDrift {
-      from { transform: translate(0, 0) scale(1); }
-      to { transform: translate(-45px, 40px) scale(1.08); }
     }
 
-    #ambient-canvas {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      pointer-events: none;
-      z-index: 1;
-    }
-
-    .wrap {
-      position: relative;
-      z-index: 2;
-      max-width: 1140px;
-      margin: 0 auto;
-      padding: 0 28px;
-    }
-    @media (max-width: 720px) { .wrap { padding: 0 18px; } }
-
-    /* Sticky glass navigation */
+    /* Sticky 0%-blur clear-glass navigation */
     header {
-      position: sticky;
-      top: 14px;
-      z-index: 80;
-      margin-top: 14px;
+      position: fixed;
+      top: 16px; left: 0; right: 0;
+      z-index: 90;
+      padding: 0 28px;
+      pointer-events: none;
     }
     nav {
+      max-width: 1240px;
+      margin: 0 auto;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 12px 18px;
-      border-radius: 16px;
-      background: rgba(14, 11, 10, 0.72);
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: var(--surface);
       border: 1px solid var(--border);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      box-shadow: 0 16px 40px rgba(0,0,0,0.42), inset 0 1px 0 rgba(255,255,255,0.05);
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      pointer-events: auto;
+      transition: background 0.4s ease, border-color 0.4s ease;
     }
     .brand {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      text-decoration: none;
-      color: #fff;
+      display: inline-flex; align-items: center; gap: 10px;
+      text-decoration: none; color: var(--text); font-family: "Outfit", sans-serif;
+      font-weight: 800; font-size: 15px; letter-spacing: 0.06em;
     }
-    .brand-mark {
-      position: relative;
-      width: 28px; height: 28px;
-      border-radius: 8px;
-      display: grid; place-items: center;
-      flex-shrink: 0;
-      box-shadow: 0 4px 14px rgba(255,46,35,0.42);
+    .brand img {
+      width: 28px; height: 28px; border-radius: 8px; object-fit: contain;
+      background: #0b0e14; padding: 3px; border: 1px solid var(--border);
     }
-    .brand-mark img {
-      width: 100%;
-      height: 100%;
-      border-radius: 8px;
-      display: block;
-    }
-    .brand-mark::after {
-      content: '';
-      position: absolute;
-      inset: -2px;
-      border-radius: 10px;
-      border: 1.5px solid var(--red);
-      animation: softRing 2.6s ease-out infinite;
-    }
-    @keyframes softRing {
-      0% { transform: scale(0.92); opacity: 0.75; }
-      100% { transform: scale(1.38); opacity: 0; }
-    }
-    .brand-name {
-      font-family: 'Black Ops One', sans-serif;
-      font-size: 17.5px;
-      letter-spacing: 2px;
-    }
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 22px;
-    }
+    .nav-links { display: flex; align-items: center; gap: 20px; }
     .nav-links a {
-      color: var(--muted);
-      text-decoration: none;
-      font-size: 13.5px;
-      font-weight: 600;
+      text-decoration: none; color: var(--muted); font-size: 13px; font-weight: 500;
       transition: color 0.2s;
     }
-    .nav-links a:hover { color: #fff; }
+    .nav-links a:hover { color: var(--text); }
     .status-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 11px;
-      color: var(--muted);
-      padding: 5px 10px;
-      border-radius: 999px;
-      background: rgba(255,255,255,0.03);
-      border: 1px solid var(--border);
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 5px 12px; border-radius: 999px; white-space: nowrap;
+      font-family: "JetBrains Mono", monospace; font-size: 11px; font-weight: 600;
+      background: var(--surface-soft); border: 1px solid var(--border); color: var(--muted);
     }
     .status-pill i {
-      width: 6px; height: 6px;
-      border-radius: 50%;
-      background: var(--mint);
-      box-shadow: 0 0 8px var(--mint);
-      animation: livePulse 2s infinite;
+      width: 7px; height: 7px; border-radius: 50%; background: var(--runner);
+      box-shadow: 0 0 8px var(--runner);
     }
-    .version-pill {
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 11px;
-      font-weight: 600;
-      padding: 5px 11px;
-      border-radius: 999px;
-      background: var(--red-soft);
-      border: 1px solid rgba(255, 46, 35, 0.32);
-      color: #FF8C85;
+    .ver-pill {
+      font-family: "JetBrains Mono", monospace; font-size: 11px; font-weight: 700;
+      padding: 5px 11px; border-radius: 999px; white-space: nowrap;
+      background: var(--accent-soft); color: var(--accent);
+      border: 1px solid rgba(255, 255, 255, 0.08);
     }
-    @media (max-width: 780px) {
-      .nav-links a.hide-sm, .status-pill { display: none; }
-    }
-
-    @keyframes livePulse {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.4; transform: scale(0.82); }
+    @media (max-width: 820px) {
+      .hide-sm { display: none; }
+      header { padding: 0 14px; }
+      nav { padding: 8px 14px; }
+      .brand { font-size: 13px; gap: 8px; }
+      .nav-links { gap: 8px; }
+      .status-pill { padding: 4px 9px; font-size: 10px; }
+      .ver-pill { padding: 4px 9px; font-size: 10px; }
     }
 
-    /* Blur-to-sharp reveal */
-    .reveal {
-      opacity: 0;
-      transform: translateY(24px);
-      filter: blur(5px);
-      transition: opacity 0.8s cubic-bezier(0.16, 1, 0.3, 1),
-                  transform 0.8s cubic-bezier(0.16, 1, 0.3, 1),
-                  filter 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+    /* Real HTML content floats cleanly over the fixed 3D scene */
+    main.content {
+      position: relative;
+      z-index: 10;
     }
-    .reveal.in { opacity: 1; transform: translateY(0); filter: blur(0); }
-
-    /* Centered Editorial Hero */
-    .hero {
-      padding: 76px 0 42px;
-      text-align: center;
+    section.band {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 120px 28px;
+      min-height: 92vh;
       display: flex;
       flex-direction: column;
-      align-items: center;
+      justify-content: center;
     }
-    @media (max-width: 720px) { .hero { padding: 48px 0 28px; } }
+    section.band.compact { min-height: auto; padding: 92px 28px; }
+    @media (max-width: 900px) {
+      section.band { padding: 96px 18px; min-height: auto; }
+      section.band.hero { padding-top: 290px; min-height: 100svh; justify-content: flex-end; padding-bottom: 44px; }
+      section.band.hero .copy-col {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 24px;
+        padding: 22px 20px;
+        box-shadow: 0 24px 56px rgba(0, 0, 0, 0.45);
+      }
+    }
+
+    /* Subtle scrim card for legibility whenever copy sits near 3D */
+    .copy-col { max-width: 560px; }
+    .copy-col.right { margin-left: auto; }
+    .copy-col.center { margin: 0 auto; text-align: center; max-width: 760px; }
 
     .eyebrow {
-      display: inline-flex;
-      align-items: center;
-      gap: 9px;
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 11.5px;
-      letter-spacing: 1.5px;
-      text-transform: uppercase;
-      color: var(--muted);
-      padding: 6px 14px;
-      border-radius: 999px;
-      background: rgba(255,255,255,0.035);
-      border: 1px solid var(--border);
-      margin-bottom: 26px;
+      display: inline-flex; align-items: center; gap: 10px;
+      font-family: "JetBrains Mono", monospace; font-size: 12px; font-weight: 600;
+      letter-spacing: 0.16em; text-transform: uppercase; color: var(--accent);
+      margin-bottom: 18px;
     }
-    .eyebrow-dot {
-      width: 6px; height: 6px;
-      border-radius: 50%;
-      background: var(--mint);
-      box-shadow: 0 0 10px var(--mint);
-      animation: livePulse 2s infinite;
+    .eyebrow::before {
+      content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
     }
-    h1 {
-      font-family: 'Syne', sans-serif;
+    h1, h2 {
+      font-family: "Outfit", sans-serif;
       font-weight: 800;
-      font-size: clamp(44px, 7.2vw, 82px);
-      line-height: 0.96;
-      letter-spacing: -2.8px;
-      max-width: 900px;
-      margin-bottom: 24px;
+      letter-spacing: -0.042em;
+      line-height: 1.02;
+      color: var(--text);
     }
-    h1 .grad {
-      background: linear-gradient(95deg, #FF2E23 0%, #FF7A59 42%, #FFB703 78%, #FF2E23 100%);
-      background-size: 220% auto;
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      animation: shimmer 6s linear infinite;
+    h1 { font-size: clamp(46px, 6.2vw, 84px); margin-bottom: 22px; }
+    h2 { font-size: clamp(34px, 4.2vw, 56px); margin-bottom: 16px; }
+    .serif-it {
+      font-family: "Instrument Serif", Georgia, serif;
+      font-style: italic; font-weight: 400; letter-spacing: -0.01em;
+      color: var(--accent);
     }
-    @keyframes shimmer { to { background-position: 220% center; } }
+    .lead {
+      font-size: clamp(16px, 1.35vw, 19px);
+      color: var(--muted); line-height: 1.6;
+      margin-bottom: 30px;
+    }
 
-    .hero-sub {
-      font-size: clamp(16px, 2vw, 18.5px);
-      color: var(--muted);
-      max-width: 600px;
-      margin-bottom: 34px;
-      line-height: 1.65;
-    }
-    .cta-row {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 14px;
-    }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
     .btn {
-      position: relative;
-      overflow: hidden;
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      padding: 15px 28px;
-      border-radius: 14px;
-      font-weight: 700;
-      font-size: 15px;
-      text-decoration: none;
-      border: 1px solid transparent;
-      cursor: pointer;
-      transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1),
-                  box-shadow 0.25s ease,
-                  border-color 0.25s ease,
-                  background 0.25s ease;
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 14px 24px; border-radius: 999px;
+      font-family: "Outfit", sans-serif; font-size: 15px; font-weight: 700;
+      text-decoration: none; cursor: pointer; border: 1px solid transparent;
+      transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s, background 0.2s;
     }
     .btn:active { transform: scale(0.97); }
     .btn-primary {
-      background: var(--red);
-      color: #fff;
-      box-shadow: 0 14px 36px rgba(255, 46, 35, 0.36);
-    }
-    .btn-primary::after {
-      content: '';
-      position: absolute;
-      top: 0; left: -120%;
-      width: 60%; height: 100%;
-      background: linear-gradient(90deg, transparent, rgba(255,255,255,0.34), transparent);
-      transform: skewX(-22deg);
-      animation: btnSheen 4.2s ease-in-out infinite;
-    }
-    @keyframes btnSheen {
-      0%, 55% { left: -120%; }
-      100% { left: 165%; }
-    }
-    .btn-primary:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 20px 48px rgba(255, 46, 35, 0.5);
+      background: var(--accent); color: var(--on-accent);
+      box-shadow: 0 14px 34px var(--accent-soft);
     }
     .btn-secondary {
-      background: rgba(255,255,255,0.04);
-      color: var(--text);
-      border-color: var(--border-hi);
+      background: var(--surface); color: var(--text); border-color: var(--border-hi);
     }
-    .btn-secondary:hover { background: rgba(255,255,255,0.08); transform: translateY(-2px); }
+    .btn:hover { transform: translateY(-1px); }
 
-    .meta-note {
-      margin-top: 16px;
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 12px;
-      color: var(--muted);
+    .release-meta {
+      margin-top: 16px; font-family: "JetBrains Mono", monospace;
+      font-size: 12px; color: var(--muted);
     }
-
-    /* ══ SCROLL-SCRUBBED ARENA STAGE (Inspired by the $10K Scroll Hero) ══ */
-    .scroll-stage {
-      position: relative;
-      height: 220vh;
-      margin: 28px 0 36px;
-    }
-    .scroll-sticky {
-      position: sticky;
-      top: 92px;
-      display: grid;
-      grid-template-columns: 0.92fr 1.08fr;
-      gap: 36px;
-      align-items: center;
-      background: var(--surface);
-      border: 1px solid var(--border-hi);
-      border-radius: 28px;
-      padding: 28px;
-      backdrop-filter: blur(22px);
-      box-shadow: 0 40px 96px rgba(0,0,0,0.62), inset 0 1px 0 rgba(255,255,255,0.07);
-    }
-    @media (max-width: 900px) {
-      .scroll-stage { height: auto; }
-      .scroll-sticky { position: static; grid-template-columns: 1fr; padding: 20px; gap: 24px; }
+    .drag-hint {
+      display: inline-flex; align-items: center; gap: 8px; margin-top: 28px;
+      font-family: "JetBrains Mono", monospace; font-size: 11px; letter-spacing: 0.14em;
+      color: var(--muted); text-transform: uppercase;
     }
 
-    .stage-beats {
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-    .beat {
-      padding: 18px 20px;
-      border-radius: 18px;
-      border: 1px solid transparent;
-      background: rgba(255,255,255,0.02);
-      opacity: 0.45;
-      transform: translateX(0);
-      transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
-      cursor: pointer;
-    }
-    .beat.active {
-      opacity: 1;
-      background: rgba(255, 46, 35, 0.08);
-      border-color: rgba(255, 46, 35, 0.35);
-      transform: translateX(6px);
-    }
-    .beat-tag {
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 10.5px;
-      letter-spacing: 1.4px;
-      color: var(--red);
-      margin-bottom: 4px;
-    }
-    .beat h3 {
-      font-family: 'Syne', sans-serif;
-      font-size: 19px;
-      font-weight: 800;
-      margin-bottom: 4px;
-    }
-    .beat p { font-size: 13.5px; color: var(--muted); }
-
-    .arena-viewport {
-      position: relative;
-      height: 360px;
-      border-radius: 20px;
-      background: radial-gradient(circle at center, rgba(255,46,35,0.12) 0%, #0A0807 80%);
-      border: 1px solid rgba(255,255,255,0.08);
-      overflow: hidden;
-    }
-    #stage-canvas { width: 100%; height: 100%; display: block; }
-    .stage-hud-top {
-      position: absolute;
-      top: 12px; left: 16px; right: 16px;
-      display: flex;
-      justify-content: space-between;
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 11px;
-      color: rgba(255,255,255,0.72);
-      pointer-events: none;
-    }
-    .stage-hud-bottom {
-      position: absolute;
-      bottom: 12px; left: 16px; right: 16px;
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 10px 14px;
-      border-radius: 12px;
-      background: rgba(12, 9, 8, 0.78);
-      border: 1px solid rgba(255,255,255,0.07);
-      backdrop-filter: blur(10px);
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 11px;
-      pointer-events: none;
-    }
-
-    /* Whisper ticker */
-    .marquee {
-      overflow: hidden;
-      padding: 14px 0;
-      margin: 20px 0 12px;
-      border-top: 1px solid var(--border);
-      border-bottom: 1px solid var(--border);
-      mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent);
-    }
-    .marquee-track {
-      display: flex;
-      gap: 44px;
-      width: max-content;
-      animation: marqueeMove 36s linear infinite;
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 11.5px;
-      letter-spacing: 1.8px;
-      color: var(--muted);
-    }
-    .marquee-track i { font-style: normal; color: var(--red); margin-right: 8px; }
-    @keyframes marqueeMove { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-
-    /* Sections */
-    section { padding: 84px 0 12px; }
-    .sec-head { margin-bottom: 36px; max-width: 620px; }
-    .sec-label {
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 11.5px;
-      letter-spacing: 2px;
-      text-transform: uppercase;
-      color: var(--red);
-      margin-bottom: 10px;
-    }
-    h2 {
-      font-family: 'Syne', sans-serif;
-      font-size: clamp(30px, 4.4vw, 46px);
-      font-weight: 800;
-      letter-spacing: -1.5px;
-      line-height: 1.06;
-      margin-bottom: 12px;
-    }
-    .sec-sub { color: var(--muted); font-size: 16px; }
-
-    /* Spotlight surface */
-    .spotlight { position: relative; overflow: hidden; }
-    .spotlight::before {
-      content: '';
-      position: absolute;
-      inset: 0;
-      background: radial-gradient(360px circle at var(--mx, 50%) var(--my, 50%), rgba(255,255,255,0.065), transparent 60%);
-      opacity: 0;
-      transition: opacity 0.25s;
-      pointer-events: none;
-      z-index: 1;
-    }
-    .spotlight:hover::before { opacity: 1; }
-
-    /* Modes 3x2 */
-    .modes-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 20px;
-    }
-    @media (max-width: 920px) { .modes-grid { grid-template-columns: repeat(2, 1fr); } }
-    @media (max-width: 600px) { .modes-grid { grid-template-columns: 1fr; } }
-
-    .mode-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 22px;
-      padding: 28px;
-      min-height: 226px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      cursor: pointer;
-      transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1),
-                  border-color 0.25s,
-                  background 0.25s,
-                  box-shadow 0.25s;
-    }
-    .mode-card:hover {
-      background: var(--surface-2);
-      border-color: var(--border-hi);
-      box-shadow: 0 24px 54px rgba(0,0,0,0.48);
-    }
-    .mode-card[data-anim="random"] { border-color: rgba(255,183,3,0.28); }
-    .mode-card[data-anim="random"]:hover { border-color: rgba(255,46,35,0.6); }
-
-    .mode-canvas {
-      position: absolute;
-      inset: 0;
-      width: 100%; height: 100%;
-      pointer-events: none;
-      opacity: 0.82;
-      mask-image: radial-gradient(circle at 82% 28%, #000 18%, rgba(0,0,0,0.45) 48%, transparent 82%);
-    }
-    .mode-inner { position: relative; z-index: 2; }
-    .mode-top { margin-bottom: 34px; }
-    .mode-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 10px;
-      font-weight: 600;
-      letter-spacing: 1.2px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: rgba(255,255,255,0.06);
-      border: 1px solid rgba(255,255,255,0.1);
-      color: var(--text);
-    }
-    .mode-badge i { width: 5px; height: 5px; border-radius: 50%; background: var(--red); display: inline-block; }
-    .mode-card[data-anim="mrx"] .mode-badge i { background: var(--mint); }
-    .mode-card[data-anim="curfew"] .mode-badge i { background: var(--amber); }
-    .mode-card[data-anim="imposter"] .mode-badge i { background: var(--violet); }
-    .mode-card[data-anim="random"] .mode-badge i { background: var(--cyan); animation: hueLoop 2.5s linear infinite; }
-    @keyframes hueLoop { to { filter: hue-rotate(360deg); } }
-
-    .mode-card h3 { font-family: 'Syne', sans-serif; font-size: 22px; font-weight: 800; margin-bottom: 8px; }
-    .mode-card p { font-size: 14px; color: var(--muted); max-width: 92%; }
-    .roll-hint { margin-top: 12px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--amber); }
-
-    /* ══ ASYMMETRIC EDITORIAL BENTO GRID (12-col) ══ */
-    .bento {
-      display: grid;
-      grid-template-columns: repeat(12, 1fr);
-      gap: 20px;
-    }
-    .bento-card {
+    /* Glass cards (strict 0% blur — clean specular border + rich alpha) */
+    .panel {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 24px;
-      padding: 26px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-      box-shadow: inset 0 1px 0 rgba(255,255,255,0.05);
-      transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.25s;
-    }
-    .bento-card:hover { transform: translateY(-4px); border-color: var(--border-hi); }
-    .span-7 { grid-column: span 7; }
-    .span-5 { grid-column: span 5; }
-    .span-4 { grid-column: span 4; }
-    .span-12 { grid-column: span 12; }
-    @media (max-width: 920px) {
-      .span-7, .span-5, .span-4 { grid-column: span 6; }
-      .span-12 { grid-column: span 12; }
-    }
-    @media (max-width: 640px) {
-      .bento { grid-template-columns: 1fr; }
-      .span-7, .span-5, .span-4, .span-12 { grid-column: span 1; }
+      padding: 28px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      transition: background 0.4s ease, border-color 0.3s ease, transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
     }
 
-    .bento-visual {
-      width: 100%;
-      height: 110px;
-      border-radius: 14px;
-      background: #0D0A09;
-      border: 1px solid rgba(255,255,255,0.05);
-      overflow: hidden;
+    /* Arena stat strip */
+    .stat-strip {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 24px;
     }
-    .bento-card.tall .bento-visual { height: 142px; }
-    .feat-canvas { width: 100%; height: 100%; display: block; }
-    .feat-tag { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; letter-spacing: 1px; color: var(--red); }
-    .bento-card h3 { font-size: 18px; font-weight: 700; }
-    .bento-card p { font-size: 14px; color: var(--muted); }
+    .stat-chip {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px;
+    }
+    .stat-chip small {
+      display: block; font-family: "JetBrains Mono", monospace; font-size: 10px;
+      letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase;
+    }
+    .stat-chip b {
+      font-family: "Outfit", sans-serif; font-size: 20px; font-weight: 800; color: var(--text);
+    }
+    @media (max-width: 560px) { .stat-strip { grid-template-columns: 1fr; } }
 
-    /* Embedded Auto-Scaler inside Full-Width Bento Card */
-    .scaler-inner {
+    /* Modes Grid */
+    .modes-grid {
       display: grid;
-      grid-template-columns: 0.9fr 1.1fr;
-      gap: 32px;
-      align-items: center;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      margin-top: 28px;
     }
-    @media (max-width: 820px) { .scaler-inner { grid-template-columns: 1fr; gap: 20px; } }
-    .scaler-slider { width: 100%; accent-color: var(--red); height: 6px; cursor: pointer; margin: 16px 0 14px; }
-    .scaler-readout { display: flex; gap: 12px; flex-wrap: wrap; }
-    .scaler-chip {
-      flex: 1; min-width: 110px;
-      background: rgba(255,255,255,0.03);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 12px 14px;
+    @media (max-width: 960px) { .modes-grid { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 600px) { .modes-grid { grid-template-columns: 1fr; } }
+    .mode-card {
+      text-align: left; width: 100%; cursor: pointer; color: inherit; font: inherit;
     }
-    .scaler-chip b { display: block; font-family: 'Syne', sans-serif; font-size: 24px; font-weight: 800; line-height: 1.1; }
-    .scaler-chip span { font-size: 12px; color: var(--muted); }
+    .mode-card:hover { border-color: var(--accent); transform: translateY(-3px); }
+    .mode-badge {
+      display: inline-block; font-family: "JetBrains Mono", monospace; font-size: 10px;
+      font-weight: 700; letter-spacing: 0.14em; color: var(--accent);
+      background: var(--accent-soft); padding: 4px 10px; border-radius: 999px; margin-bottom: 12px;
+    }
+    .mode-card h3 { font-family: "Outfit", sans-serif; font-size: 24px; font-weight: 800; margin-bottom: 6px; }
+    .mode-card p { font-size: 14px; color: var(--muted); }
+
+    /* Hybrid 3-Tier Tagging cards */
+    .tiers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 28px; }
+    @media (max-width: 900px) { .tiers { grid-template-columns: 1fr; } }
+    .tier-num {
+      font-family: "JetBrains Mono", monospace; font-size: 11px; font-weight: 700;
+      letter-spacing: 0.14em; color: var(--accent); margin-bottom: 10px;
+    }
+    .tier h3 { font-family: "Outfit", sans-serif; font-size: 22px; font-weight: 800; margin-bottom: 8px; }
+    .tier p { font-size: 14px; color: var(--muted); }
+    .tier .tag-pill {
+      display: inline-block; margin-top: 14px;
+      font-family: "JetBrains Mono", monospace; font-size: 10.5px; font-weight: 600;
+      padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border-hi); color: var(--text);
+    }
+
+    /* Live 3D Configurator: 9 Themes + 8 Logos */
+    .swatch-row {
+      display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px;
+    }
+    .swatch {
+      display: inline-flex; align-items: center; gap: 9px;
+      padding: 10px 16px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--border);
+      color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer;
+      transition: border-color 0.2s, transform 0.2s;
+    }
+    .swatch:hover { transform: translateY(-1px); border-color: var(--border-hi); }
+    .swatch.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .swatch i {
+      width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.28);
+    }
+    .logo-row {
+      display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px;
+    }
+    .logo-pick {
+      width: 62px; height: 62px; border-radius: 16px;
+      background: #0e1118; border: 1.5px solid var(--border);
+      display: grid; place-items: center; cursor: pointer; padding: 10px;
+      transition: transform 0.2s, border-color 0.2s;
+    }
+    .logo-pick:hover { transform: translateY(-2px); border-color: var(--border-hi); }
+    .logo-pick.active { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .logo-pick img { width: 100%; height: 100%; object-fit: contain; }
+
+    /* Team Ratio Auto-Scaler */
+    .scaler-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: center;
+    }
+    @media (max-width: 780px) { .scaler-grid { grid-template-columns: 1fr; } }
+    .scaler-slider {
+      width: 100%; margin: 16px 0; accent-color: var(--accent); cursor: pointer;
+    }
     .dot-arena {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      align-content: center;
-      justify-content: center;
-      min-height: 124px;
-      padding: 20px;
-      border-radius: 16px;
-      background: #0D0A09;
-      border: 1px solid rgba(255,255,255,0.05);
+      min-height: 112px; border-radius: 18px;
+      background: rgba(0, 0, 0, 0.2); border: 1px solid var(--border);
+      padding: 18px; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 10px;
     }
-    .p-dot { width: 17px; height: 17px; border-radius: 50%; animation: dotPop 0.25s cubic-bezier(0.16, 1, 0.3, 1); }
-    @keyframes dotPop { from { transform: scale(0.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
-    .p-dot.hunter { background: var(--red); box-shadow: 0 0 12px rgba(255,46,35,0.65); }
-    .p-dot.runner { background: var(--mint); box-shadow: 0 0 10px rgba(46,229,157,0.35); }
+    .p-dot { width: 16px; height: 16px; border-radius: 50%; }
+    .p-dot.hunter { background: var(--hunter); box-shadow: 0 0 10px var(--hunter); }
+    .p-dot.runner { background: var(--runner); box-shadow: 0 0 10px var(--runner); }
 
-    /* 7-Step How It Works */
-    .steps {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(248px, 1fr));
-      gap: 18px;
-    }
-    .step {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 20px;
-      padding: 24px;
-      transition: border-color 0.45s, transform 0.45s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.45s;
-    }
-    .step.wave-active {
-      border-color: rgba(255,46,35,0.55);
-      box-shadow: 0 14px 36px rgba(255,46,35,0.12);
-      transform: translateY(-3px);
-    }
-    .step:hover { border-color: var(--border-hi); transform: translateY(-4px); }
-    .step-num { font-family: 'Black Ops One', sans-serif; font-size: 28px; color: var(--red); opacity: 0.85; margin-bottom: 10px; }
-    .step.wave-active .step-num { opacity: 1; text-shadow: 0 0 18px rgba(255,46,35,0.5); }
-    .step h3 { font-size: 17.5px; font-weight: 700; margin-bottom: 6px; }
-    .step p { font-size: 13.8px; color: var(--muted); }
-
-    /* FAQ Accordion */
-    .faq-list { display: flex; flex-direction: column; gap: 12px; max-width: 820px; }
+    /* FAQ */
+    .faq-list { max-width: 820px; margin: 24px auto 0; display: flex; flex-direction: column; gap: 10px; }
     .faq-item {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      overflow: hidden;
-      transition: border-color 0.25s;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 18px; overflow: hidden;
     }
-    .faq-item.open { border-color: var(--border-hi); }
     .faq-q {
-      width: 100%; text-align: left;
-      background: transparent; border: 0;
-      color: var(--text); font: inherit; font-weight: 700; font-size: 15.5px;
-      padding: 20px 24px;
-      display: flex; justify-content: space-between; align-items: center;
-      cursor: pointer;
+      width: 100%; background: none; border: none; color: var(--text);
+      text-align: left; padding: 18px 22px; font-family: "Outfit", sans-serif;
+      font-size: 17px; font-weight: 700; cursor: pointer;
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
     }
-    .faq-q span.plus { font-family: 'JetBrains Mono', monospace; color: var(--red); font-size: 18px; transition: transform 0.25s; }
-    .faq-item.open .faq-q span.plus { transform: rotate(45deg); }
-    .faq-a { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
+    .faq-a {
+      display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.3s ease;
+    }
     .faq-item.open .faq-a { grid-template-rows: 1fr; }
-    .faq-a > div { overflow: hidden; padding: 0 24px; color: var(--muted); font-size: 14.5px; }
-    .faq-item.open .faq-a > div { padding: 0 24px 20px; }
+    .faq-a > div { overflow: hidden; padding: 0 22px; font-size: 14.5px; color: var(--muted); }
+    .faq-item.open .faq-a > div { padding: 0 22px 18px; }
+    .faq-item .plus { font-size: 20px; color: var(--accent); transition: transform 0.25s; }
+    .faq-item.open .plus { transform: rotate(45deg); }
 
-    /* Horizon & Footer */
-    .horizon-strip { margin-top: 84px; height: 48px; overflow: hidden; opacity: 0.82; }
-    #horizon-canvas { width: 100%; height: 100%; display: block; }
+    /* Footer */
     footer {
+      max-width: 1240px; margin: 0 auto; padding: 36px 28px 48px;
       border-top: 1px solid var(--border);
-      padding: 28px 0 48px;
-      display: flex; flex-wrap: wrap;
-      justify-content: space-between; align-items: center;
-      gap: 16px; font-size: 13.5px; color: var(--muted);
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px;
+      font-family: "JetBrains Mono", monospace; font-size: 12px; color: var(--muted);
     }
-    .footer-right { display: flex; align-items: center; gap: 20px; font-family: 'JetBrains Mono', monospace; font-size: 12px; }
-    .pulse-link {
-      background: transparent; border: 1px solid var(--border);
-      color: var(--muted); font-family: 'JetBrains Mono', monospace; font-size: 11px;
-      padding: 5px 12px; border-radius: 999px; cursor: pointer;
-      transition: border-color 0.2s, color 0.2s;
-    }
-    .pulse-link:hover { border-color: var(--red); color: #fff; }
-    footer a { color: var(--text); text-decoration: none; font-weight: 600; transition: color 0.2s; }
-    footer a:hover { color: var(--red); }
+    footer a { color: var(--text); text-decoration: none; margin-left: 18px; }
+    footer a:hover { color: var(--accent); }
 
     /* Mode Modal */
     .modal-backdrop {
-      position: fixed; inset: 0;
-      background: rgba(8, 6, 6, 0.72);
-      backdrop-filter: blur(12px);
-      display: grid; place-items: center;
-      padding: 20px; z-index: 200;
-      opacity: 0; pointer-events: none;
-      transition: opacity 0.25s ease;
+      position: fixed; inset: 0; z-index: 150;
+      background: rgba(0, 0, 0, 0.72);
+      display: none; align-items: center; justify-content: center; padding: 20px;
     }
-    .modal-backdrop.show { opacity: 1; pointer-events: auto; }
+    .modal-backdrop.show { display: flex; }
     .modal-card {
-      width: 100%; max-width: 480px;
-      background: #171211;
-      border: 1px solid var(--border-hi);
-      border-radius: 26px;
-      padding: 28px;
-      box-shadow: 0 36px 90px rgba(0,0,0,0.7);
-      transform: translateY(16px) scale(0.97);
-      transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+      max-width: 520px; width: 100%; border-radius: 26px;
+      background: var(--surface-solid); color: var(--text);
+      border: 1px solid var(--border-hi); padding: 28px;
+      box-shadow: 0 40px 90px rgba(0, 0, 0, 0.6);
     }
-    .modal-backdrop.show .modal-card { transform: translateY(0) scale(1); }
+    .modal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 18px 0; }
+    .modal-stat {
+      background: var(--surface-soft); border: 1px solid var(--border);
+      border-radius: 14px; padding: 12px 14px;
+    }
+    .modal-stat small {
+      display: block; font-family: "JetBrains Mono", monospace; font-size: 10px;
+      color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em;
+    }
+    .modal-stat b { font-size: 13.5px; color: var(--text); }
     .modal-close {
-      background: rgba(255,255,255,0.06);
-      border: 1px solid var(--border);
-      color: var(--text);
-      width: 32px; height: 32px;
-      border-radius: 50%; font-size: 16px; cursor: pointer;
+      background: var(--surface-soft); border: 1px solid var(--border); color: var(--text);
+      width: 34px; height: 34px; border-radius: 50%; cursor: pointer; font-size: 18px;
     }
-    .modal-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 18px 0; }
-    .modal-stat { background: #0D0A09; border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
-    .modal-stat small { display: block; font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.8px; }
-    .modal-stat b { font-size: 13.5px; color: #fff; }
+
+    @media (prefers-reduced-motion: reduce) {
+      #webgl { transition: none; }
+      .btn, .panel, .mode-card { transition: none !important; }
+    }
   </style>
 </head>
 <body>
-  <div id="scroll-progress"></div>
-  <div class="bg-dots"></div>
-  <div class="aurora a1"></div>
-  <div class="aurora a2"></div>
-  <canvas id="ambient-canvas"></canvas>
+  <div id="scroll-progress" aria-hidden="true"></div>
 
-  <div class="wrap">
-    <header>
-      <nav>
-        <a class="brand" href="#">
-          <span class="brand-mark"><img src="logo.png?v=2" alt="ShadowTag logo" /></span>
-          <span class="brand-name">SHADOWTAG</span>
-        </a>
-        <div class="nav-links">
-          <a class="hide-sm" href="#modes">Modes</a>
-          <a class="hide-sm" href="#features">Arsenal</a>
-          <a class="hide-sm" href="#how">How It Works</a>
-          <a class="hide-sm" href="#faq">FAQ</a>
-          <span class="status-pill" id="arena-status"><i></i><span>Checking…</span></span>
-          <span class="version-pill" id="nav-version">v1.4.7</span>
+  <!-- Instant poster fallback (Ch. 11 & 12: never show a blank screen) -->
+  <div id="poster-fallback" aria-hidden="true">
+    <div class="poster-ring"><img src="logo_13.png" alt="" /></div>
+  </div>
+
+  <!-- Single fixed full-screen Three.js 3D canvas (Ch. 5D + Ch. 11 accessibility) -->
+  <canvas id="webgl" role="img" aria-label="Interactive 3D ShadowTag tactical GPS arena diorama with city blocks, shrinking perimeter ring, radar sweep, and runner and hunter beacons"></canvas>
+
+  <header>
+    <nav>
+      <a class="brand" href="#hero">
+        <img id="nav-logo" src="logo_13.png" alt="ShadowTag" />
+        <span>SHADOWTAG</span>
+      </a>
+      <div class="nav-links">
+        <a class="hide-sm" href="#arena">Arena</a>
+        <a class="hide-sm" href="#modes">Modes</a>
+        <a class="hide-sm" href="#tagging">Tagging</a>
+        <a class="hide-sm" href="#customize">Customize</a>
+        <a class="hide-sm" href="#faq">FAQ</a>
+        <span class="status-pill" id="arena-status"><i></i><span>Checking…</span></span>
+        <span class="ver-pill" id="nav-version">v3.6.0</span>
+      </div>
+    </nav>
+  </header>
+
+  <main class="content" id="content">
+    <!-- 01 · HERO (negative space on left for copy, 3D tactical arena hero on right) -->
+    <section class="band hero" id="hero">
+      <div class="copy-col">
+        <div class="eyebrow">Real-World GPS Hide &amp; Seek</div>
+        <h1>Turn your city into a <span class="serif-it">live arena.</span></h1>
+        <p class="lead">
+          Draw any play zone over real satellite streets, split into Hunters &amp; Runners automatically,
+          coordinate on team radio, and verify every catch with zero awkward photos.
+        </p>
+        <div class="cta-row">
+          <a id="download-btn" class="btn btn-primary" href="https://github.com/Sriram2010-Coder/ShadowTag/releases/latest" rel="noopener noreferrer">
+            Download Android APK
+          </a>
+          <button id="copy-link-btn" class="btn btn-secondary" type="button">Copy Site Link</button>
+          <a class="btn btn-secondary" href="https://github.com/Sriram2010-Coder/ShadowTag" target="_blank" rel="noopener">GitHub</a>
         </div>
-      </nav>
-    </header>
-
-    <!-- Editorial Hero -->
-    <section class="hero">
-      <div class="eyebrow reveal in">
-        <span class="eyebrow-dot"></span>
-        <span id="eyebrow-text">Real-World GPS Hide &amp; Seek</span>
+        <div class="release-meta" id="release-meta">Latest build v3.6.0 · Direct Android APK</div>
+        <div class="drag-hint">Move cursor to tilt 3D arena · Scroll to explore ↓</div>
       </div>
-      <h1 class="reveal in">
-        Turn your city into a <span class="grad">live arena.</span>
-      </h1>
-      <p class="hero-sub reveal in">
-        Draw any play zone on satellite maps, split into Hunters &amp; Runners automatically,
-        coordinate over team walkie-talkie, and tag players with instant QR scans.
-      </p>
-      <div class="cta-row reveal in">
-        <a id="download-btn" class="btn btn-primary" href="https://github.com/Sriram2010-Coder/ShadowTag/releases/latest">
-          Download Android APK
-        </a>
-        <button id="copy-link-btn" class="btn btn-secondary" type="button">
-          Copy Site Link
-        </button>
-        <a class="btn btn-secondary" href="https://github.com/Sriram2010-Coder/ShadowTag" target="_blank" rel="noopener">
-          GitHub
-        </a>
-      </div>
-      <div class="meta-note reveal in" id="release-meta">Fetching latest GitHub release…</div>
     </section>
 
-    <!-- Scroll-Driven Tactical Showcase -->
-    <div class="scroll-stage" id="scroll-stage">
-      <div class="scroll-sticky">
-        <div class="stage-beats">
-          <div class="beat active" data-beat="0">
-            <div class="beat-tag">01 · SKETCH THE ARENA</div>
-            <h3>Draw any street boundary.</h3>
-            <p>Drop a circle or freehand polygon over satellite streets. Leave the boundary for 30s and your live GPS is exposed.</p>
-          </div>
-          <div class="beat" data-beat="1">
-            <div class="beat-tag">02 · RADAR &amp; HEAD START</div>
-            <h3>Sweeping pings. Live radio.</h3>
-            <p>Runners scatter while Hunters wait. Periodic snapshots reveal trails—counter with Ghost Cloak or Decoy.</p>
-          </div>
-          <div class="beat" data-beat="2">
-            <div class="beat-tag">03 · SHRINK &amp; QR TAG</div>
-            <h3>Zone tightens. Scan to win.</h3>
-            <p>The perimeter contracts with the match clock until Hunters intercept and scan a Runner's Tag QR.</p>
-          </div>
-        </div>
-
-        <div class="arena-viewport">
-          <canvas id="stage-canvas"></canvas>
-          <div class="stage-hud-top">
-            <span id="stage-phase">PHASE 01 · ZONE DRAW</span>
-            <span id="stage-clock">08:42</span>
-          </div>
-          <div class="stage-hud-bottom">
-            <span style="color:#FF8C85;" id="stage-zone">ZONE 520M</span>
-            <div style="flex:1;height:3px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden;">
-              <div id="stage-bar" style="height:100%;width:85%;background:linear-gradient(90deg,var(--mint),var(--amber),var(--red));transition:width 0.2s;"></div>
-            </div>
-            <span style="color:var(--mint);" id="stage-log">SCROLL TO SCRUB ↓</span>
-          </div>
+    <!-- 02 · SCROLL-DRIVEN ARENA OVERVIEW -->
+    <section class="band" id="arena">
+      <div class="copy-col right">
+        <div class="eyebrow">01 · Satellite Playzone</div>
+        <h2>Draw any street <span class="serif-it">boundary.</span></h2>
+        <p class="lead">
+          Sketch a custom polygon or drop a radius circle directly over your park, campus, or neighborhood.
+          As the match timer runs down, the safe perimeter tightens live—pushing Hunters and Runners together.
+        </p>
+        <div class="stat-strip">
+          <div class="stat-chip"><small>Room Code</small><b>6 Digits</b></div>
+          <div class="stat-chip"><small>Auth Required</small><b>None</b></div>
+          <div class="stat-chip"><small>Platform</small><b>Android 9+</b></div>
         </div>
       </div>
-    </div>
+    </section>
 
-    <div class="marquee" aria-hidden="true">
-      <div class="marquee-track" id="marquee-track"></div>
-    </div>
-
-    <section id="modes">
-      <div class="sec-head reveal">
-        <div class="sec-label">Game Modes</div>
-        <h2>Pick a mode. Or lock Random.</h2>
-        <p class="sec-sub">Click any card to inspect its rules, or tap Random to scramble.</p>
+    <!-- 03 · 5 GAME MODES -->
+    <section class="band" id="modes">
+      <div class="copy-col" style="max-width:680px;">
+        <div class="eyebrow">02 · Five Tactical Modes</div>
+        <h2>Switch the rules. <span class="serif-it">Same streets.</span></h2>
+        <p class="lead">Tap any mode below to inspect win conditions, ping rhythm, and team balance—or lock Random to hide the mode until launch.</p>
       </div>
       <div class="modes-grid">
-        <div class="mode-card spotlight reveal" data-anim="classic">
-          <canvas class="mode-canvas"></canvas>
-          <div class="mode-inner">
-            <div class="mode-top"><span class="mode-badge"><i></i>POPULAR</span></div>
-            <h3>Classic</h3>
-            <p>Runners sprint and hide inside the shrinking zone while Hunters track periodic GPS pings.</p>
-          </div>
+        <button class="panel mode-card" data-mode="classic" type="button">
+          <span class="mode-badge">CLASSIC</span>
+          <h3>Classic</h3>
+          <p>Tagged? You're out. Watch live.</p>
+        </button>
+        <button class="panel mode-card" data-mode="outbreak" type="button">
+          <span class="mode-badge">INFECTION</span>
+          <h3>Infection</h3>
+          <p>Tagged? Join the hunters.</p>
+        </button>
+        <button class="panel mode-card" data-mode="imposter" type="button">
+          <span class="mode-badge">STEALTH</span>
+          <h3>Imposter</h3>
+          <p>Tagged? Nobody's told.</p>
+        </button>
+        <button class="panel mode-card" data-mode="mrx" type="button">
+          <span class="mode-badge">1 VS ALL</span>
+          <h3>Mr. X</h3>
+          <p>Runners see hunters live.</p>
+        </button>
+        <button class="panel mode-card" data-mode="curfew" type="button">
+          <span class="mode-badge">SHRINKING</span>
+          <h3>Curfew</h3>
+          <p>Collapsing boundary forces close chases.</p>
+        </button>
+        <button class="panel mode-card" data-mode="random" id="random-btn" type="button">
+          <span class="mode-badge" id="random-badge">MYSTERY</span>
+          <h3 id="random-title">Random ???</h3>
+          <p>Hidden until countdown ends. Tap to scramble.</p>
+        </button>
+      </div>
+    </section>
+
+    <!-- 04 · HYBRID 3-TIER TAGGING -->
+    <section class="band" id="tagging">
+      <div class="copy-col">
+        <div class="eyebrow">03 · Hybrid 3-Tier Tagging</div>
+        <h2>Fair play. <span class="serif-it">Zero awkward photos.</span></h2>
+        <p class="lead">Built so real tag never breaks—even when someone keeps their phone in a pocket or closes the app mid-chase.</p>
+      </div>
+      <div class="tiers">
+        <div class="panel tier">
+          <div class="tier-num">TIER 01 · INSTANT</div>
+          <h3>Lock-Screen QR Scan</h3>
+          <p>Scan a Runner's lock-screen QR or 6-digit code for an immediate, verified tag.</p>
+          <span class="tag-pill">FASTEST CATCH</span>
         </div>
-        <div class="mode-card spotlight reveal" data-anim="outbreak">
-          <canvas class="mode-canvas"></canvas>
-          <div class="mode-inner">
-            <div class="mode-top"><span class="mode-badge"><i></i>CONTAGION</span></div>
-            <h3>Outbreak</h3>
-            <p>Every tagged Runner converts into a Hunter. Outlast the spreading swarm until the clock ends.</p>
-          </div>
+        <div class="panel tier">
+          <div class="tier-num">TIER 02 · LOW BATTERY</div>
+          <h3>3-Second BLE Lock</h3>
+          <p>Phone hidden? A quick Bluetooth proximity scan confirms you're at arm's reach (~2–4 m).</p>
+          <span class="tag-pill">ARM'S REACH</span>
         </div>
-        <div class="mode-card spotlight reveal" data-anim="imposter">
-          <canvas class="mode-canvas"></canvas>
-          <div class="mode-inner">
-            <div class="mode-top"><span class="mode-badge"><i></i>STEALTH</span></div>
-            <h3>Imposter</h3>
-            <p>Hidden roles and decoy signals keep everyone guessing who is really hunting.</p>
-          </div>
-        </div>
-        <div class="mode-card spotlight reveal" data-anim="mrx">
-          <canvas class="mode-canvas"></canvas>
-          <div class="mode-inner">
-            <div class="mode-top"><span class="mode-badge"><i></i>1 VS ALL</span></div>
-            <h3>Mr. X</h3>
-            <p>One fugitive against the entire lobby with tactical pulse scans across the map.</p>
-          </div>
-        </div>
-        <div class="mode-card spotlight reveal" data-anim="curfew">
-          <canvas class="mode-canvas"></canvas>
-          <div class="mode-inner">
-            <div class="mode-top"><span class="mode-badge"><i></i>SHRINKING</span></div>
-            <h3>Curfew</h3>
-            <p>A tightening perimeter forces close-quarters chases as the match timer drops.</p>
-          </div>
-        </div>
-        <div class="mode-card spotlight reveal" data-anim="random" id="random-card">
-          <canvas class="mode-canvas"></canvas>
-          <div class="mode-inner">
-            <div class="mode-top"><span class="mode-badge"><i></i><span id="random-badge">MYSTERY</span></span></div>
-            <h3 id="random-title">Random ???</h3>
-            <p>Keeps the chosen mode completely hidden from every player until the match starts.</p>
-            <div class="roll-hint" id="random-hint">Tap to scramble</div>
-          </div>
+        <div class="panel tier">
+          <div class="tier-num">TIER 03 · ANTI-DODGE</div>
+          <h3>15-Second Soft Claim</h3>
+          <p>Ignore the scan or disconnect, and the countdown seals the catch automatically.</p>
+          <span class="tag-pill">1 FREE DISPUTE</span>
         </div>
       </div>
     </section>
 
-    <section id="features">
-      <div class="sec-head reveal">
-        <div class="sec-label">Tactical Arsenal</div>
-        <h2>Engineered for real streets.</h2>
-        <p class="sec-sub">Every feature built for outdoor speed, clarity, and fair play.</p>
+    <!-- 05 · LIVE 3D CONFIGURATOR (PDF Project #03: click swatches to swap colors & materials live!) -->
+    <section class="band" id="customize">
+      <div class="copy-col right" style="max-width:650px;">
+        <div class="eyebrow">04 · Live 3D Configurator</div>
+        <h2>9 themes. <span class="serif-it">8 logos.</span></h2>
+        <p class="lead">
+          Click any theme below to re-light the live 3D arena and page palette immediately—powered in-app by a lightweight Rust core with 0%-blur clear glass.
+        </p>
+        <div class="panel">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:0.14em;color:var(--muted);text-transform:uppercase;">Select Theme Palette</div>
+          <div class="swatch-row" id="theme-swatches"></div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:0.14em;color:var(--muted);text-transform:uppercase;margin-top:22px;">Swap 3D Medallion &amp; App Logo</div>
+          <div class="logo-row" id="logo-picks"></div>
+        </div>
       </div>
-      <div class="bento">
-        <div class="bento-card tall spotlight reveal span-7">
-          <div class="bento-visual"><canvas class="feat-canvas" data-feat="polygon"></canvas></div>
-          <div class="feat-tag">01 · MAP EDITOR</div>
-          <h3>Freehand &amp; Satellite Zones</h3>
-          <p>Draw any custom polygon with your finger or drop a clean radius circle over live satellite imagery.</p>
-        </div>
-        <div class="bento-card tall spotlight reveal span-5">
-          <div class="bento-visual"><canvas class="feat-canvas" data-feat="qr"></canvas></div>
-          <div class="feat-tag">02 · ZERO CHEATING</div>
-          <h3>QR &amp; Lock-Screen Tagging</h3>
-          <p>Hunters scan a Runner's QR or 6-digit code—accessible straight from the lock screen.</p>
-        </div>
-        <div class="bento-card spotlight reveal span-4">
-          <div class="bento-visual"><canvas class="feat-canvas" data-feat="radio"></canvas></div>
-          <div class="feat-tag">03 · SQUAD COMMS</div>
-          <h3>Team Walkie-Talkie</h3>
-          <p>Separate voice &amp; callout channels for Hunters and Runners.</p>
-        </div>
-        <div class="bento-card spotlight reveal span-4">
-          <div class="bento-visual"><canvas class="feat-canvas" data-feat="hz"></canvas></div>
-          <div class="feat-tag">04 · FLUID DISPLAY</div>
-          <h3>120 Hz &amp; Adaptive VRR</h3>
-          <p>Lock 60 / 90 / 120 Hz or Auto VRR for razor-smooth maps and radar.</p>
-        </div>
-        <div class="bento-card spotlight reveal span-4">
-          <div class="bento-visual"><canvas class="feat-canvas" data-feat="health"></canvas></div>
-          <div class="feat-tag">05 · ENDURANCE</div>
-          <h3>Health Connect &amp; Adidas</h3>
-          <p>Logs distance and calories burned after every real-world match.</p>
-        </div>
-        <div class="bento-card spotlight reveal span-12">
-          <div class="scaler-inner">
-            <div>
-              <div class="feat-tag">06 · AUTO-BALANCE (MIN 3 PLAYERS)</div>
-              <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:8px;">
-                <span style="font-size:14px;color:var(--muted);font-weight:600;">Total players in lobby</span>
-                <span id="player-count-lbl" style="font-family:'Syne',sans-serif;font-size:32px;font-weight:800;">10</span>
-              </div>
-              <input type="range" id="player-slider" class="scaler-slider" min="3" max="30" value="10" />
-              <div class="scaler-readout">
-                <div class="scaler-chip"><b id="hunter-count-lbl" style="color:var(--red);">2</b><span>Hunters (1 : 5)</span></div>
-                <div class="scaler-chip"><b id="runner-count-lbl" style="color:var(--mint);">8</b><span>Runners</span></div>
-              </div>
-            </div>
-            <div class="dot-arena" id="dot-arena" aria-label="Team ratio preview"></div>
+    </section>
+
+    <!-- 06 · TEAM BALANCE AUTO-SCALER + COMMS -->
+    <section class="band compact" id="teams">
+      <div class="panel scaler-grid">
+        <div>
+          <div class="eyebrow">05 · Auto-Balance (1 : 5)</div>
+          <h2 style="font-size:clamp(28px,3.2vw,42px);">Squad size <span class="serif-it">preview.</span></h2>
+          <p style="font-size:14.5px;color:var(--muted);margin-top:8px;">
+            Online multiplayer-only (minimum 3 players, zero bots). Includes live team walkie-talkie with voice filters and automatic match reconnect.
+          </p>
+          <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:16px;">
+            <span style="font-size:13px;color:var(--muted);font-weight:600;">Total players</span>
+            <span id="player-count-lbl" style="font-family:'Outfit',sans-serif;font-size:32px;font-weight:800;">10</span>
+          </div>
+          <input type="range" id="player-slider" class="scaler-slider" min="3" max="30" value="10" aria-label="Total players in lobby" />
+          <div style="display:flex;gap:14px;font-family:'JetBrains Mono',monospace;font-size:12px;">
+            <span><b id="hunter-count-lbl" style="color:var(--hunter);">2</b> Hunters</span>
+            <span><b id="runner-count-lbl" style="color:var(--runner);">8</b> Runners</span>
           </div>
         </div>
+        <div class="dot-arena" id="dot-arena" aria-label="Team ratio preview"></div>
       </div>
     </section>
 
-    <section id="how">
-      <div class="sec-head reveal">
-        <div class="sec-label">How It Works</div>
-        <h2>7 steps from lobby to tag.</h2>
-        <p class="sec-sub">Everything your squad needs to know before the countdown hits zero.</p>
-      </div>
-      <div class="steps" id="steps-grid">
-        <div class="step spotlight reveal"><div class="step-num">01</div><h3>Host or Join</h3><p>Create a 6-digit room and invite your squad to join real-world multiplayer.</p></div>
-        <div class="step spotlight reveal"><div class="step-num">02</div><h3>Draw the Zone</h3><p>Sketch a freehand polygon or circle on satellite maps. Stray out 30s and GPS shows.</p></div>
-        <div class="step spotlight reveal"><div class="step-num">03</div><h3>Auto Teams</h3><p>1 Hunter per 5 players automatically across 5 modes or locked Random (min 3 players).</p></div>
-        <div class="step spotlight reveal"><div class="step-num">04</div><h3>Head Start</h3><p>Runners scatter and hide while Hunters wait at base for the countdown.</p></div>
-        <div class="step spotlight reveal"><div class="step-num">05</div><h3>Radar Pings</h3><p>Periodic snapshots reveal Runner positions—counter with Ghost Cloak or Decoy.</p></div>
-        <div class="step spotlight reveal"><div class="step-num">06</div><h3>Shrink &amp; Radio</h3><p>The safe zone tightens with the match timer while squads coordinate on Walkie-Talkie.</p></div>
-        <div class="step spotlight reveal"><div class="step-num">07</div><h3>QR Tag to Win</h3><p>Hunters scan a Runner's Tag QR or 6-digit code—even from the lock screen—to win.</p></div>
-      </div>
-    </section>
-
-    <section id="faq">
-      <div class="sec-head reveal">
-        <div class="sec-label">FAQ</div>
+    <!-- 07 · FAQ -->
+    <section class="band compact" id="faq">
+      <div class="copy-col center">
+        <div class="eyebrow">06 · FAQ</div>
         <h2>Quick answers.</h2>
       </div>
-      <div class="faq-list reveal">
+      <div class="faq-list">
         <div class="faq-item">
           <button class="faq-q" type="button">How many players are needed to start?<span class="plus">+</span></button>
-          <div class="faq-a"><div>ShadowTag is online multiplayer-only and requires an active internet connection and at least 3 players (1 Hunter vs 2+ Runners). No bots—just real players.</div></div>
+          <div class="faq-a"><div>ShadowTag is online multiplayer-only and requires at least 3 real players (1 Hunter vs 2+ Runners). No bots.</div></div>
         </div>
         <div class="faq-item">
-          <button class="faq-q" type="button">Do players need an account to play?<span class="plus">+</span></button>
-          <div class="faq-a"><div>No. Type a nickname and host or join a 6-digit room code right away. Signing in is optional and only used to sync stats across devices.</div></div>
+          <button class="faq-q" type="button">Do players need an account?<span class="plus">+</span></button>
+          <div class="faq-a"><div>No. Pick a nickname and share a 6-digit room code to launch right away. Signing in is optional for syncing stats across devices.</div></div>
         </div>
         <div class="faq-item">
-          <button class="faq-q" type="button">What if a player forgets their password?<span class="plus">+</span></button>
-          <div class="faq-a"><div>On signup (or via the key icon on the You tab), ShadowTag gives you a one-time 8-character Recovery Key (XXXX-XXXX). Tap "Forgot password?" on Log in to reset immediately.</div></div>
-        </div>
-        <div class="faq-item">
-          <button class="faq-q" type="button">How does QR tagging prevent false tags?<span class="plus">+</span></button>
-          <div class="faq-a"><div>Runners display a personal Tag QR &amp; 6-digit code (even on the lock screen). A Runner is only marked out when a Hunter physically scans their QR or enters that exact code.</div></div>
+          <button class="faq-q" type="button">What if someone closes the app mid-chase?<span class="plus">+</span></button>
+          <div class="faq-a"><div>ShadowTag automatically reconnects you straight back into the live match—and Soft Claim prevents dodge-disconnects from blocking tags.</div></div>
         </div>
         <div class="faq-item">
           <button class="faq-q" type="button">How do updates install?<span class="plus">+</span></button>
-          <div class="faq-a"><div>Every new release notifies players inside ShadowTag via Settings → Check for Updates, downloading the latest APK directly from GitHub Releases.</div></div>
+          <div class="faq-a"><div>Updates download directly from GitHub Releases inside Settings → Check for Updates (no Play Store account required).</div></div>
         </div>
       </div>
     </section>
 
-    <div class="horizon-strip reveal"><canvas id="horizon-canvas"></canvas></div>
-
-    <footer>
-      <span>ShadowTag · Real-world GPS Hide &amp; Seek</span>
-      <div class="footer-right">
-        <button class="pulse-link" id="pulse-btn" type="button">Send Radar Pulse</button>
-        <a href="https://github.com/Sriram2010-Coder/ShadowTag" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/Sriram2010-Coder/ShadowTag/releases" target="_blank" rel="noopener">Releases</a>
+    <!-- 08 · FINAL CTA -->
+    <section class="band compact" id="cta" style="text-align:center;">
+      <div class="copy-col center">
+        <div class="eyebrow">Free On Android</div>
+        <h2>Your city is the <span class="serif-it">arena.</span></h2>
+        <p class="lead">Grab the latest signed Android APK directly from GitHub Releases and play outside.</p>
+        <div class="cta-row" style="justify-content:center;">
+          <a class="btn btn-primary" href="https://github.com/Sriram2010-Coder/ShadowTag/releases/latest" rel="noopener noreferrer">Download on GitHub →</a>
+        </div>
       </div>
-    </footer>
-  </div>
+    </section>
+  </main>
 
-  <!-- Mode Details Modal -->
+  <footer>
+    <span>ShadowTag · Real-World GPS Hide &amp; Seek · Android 9+</span>
+    <div>
+      <a href="https://github.com/Sriram2010-Coder/ShadowTag" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/Sriram2010-Coder/ShadowTag/releases" target="_blank" rel="noopener">Releases</a>
+    </div>
+  </footer>
+
+  <!-- Mode Detail Modal -->
   <div class="modal-backdrop" id="mode-modal" aria-hidden="true">
     <div class="modal-card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-        <span class="mode-badge" id="m-badge">MODE</span>
-        <button class="modal-close" id="m-close" type="button" aria-label="Close">×</button>
+        <span class="mode-badge" id="m-badge" style="margin:0;">MODE</span>
+        <button class="modal-close" id="m-close" type="button" aria-label="Close modal">×</button>
       </div>
-      <h3 id="m-title" style="font-family:'Syne',sans-serif;font-size:28px;font-weight:800;margin-bottom:8px;">Classic</h3>
-      <p id="m-desc" style="color:var(--muted);font-size:14.5px;"></p>
-      <div class="modal-meta">
-        <div class="modal-stat"><small>Role Split</small><b id="m-split">1 : 5 Auto</b></div>
-        <div class="modal-stat"><small>Ping Rule</small><b id="m-ping">Periodic</b></div>
-        <div class="modal-stat"><small>Hunters Win</small><b id="m-hwin">Tag all Runners</b></div>
-        <div class="modal-stat"><small>Runners Win</small><b id="m-rwin">Outlast timer</b></div>
+      <h3 id="m-title" style="font-family:'Outfit',sans-serif;font-size:28px;font-weight:800;margin-bottom:6px;">Classic</h3>
+      <p id="m-desc" style="font-size:14.5px;color:var(--muted);"></p>
+      <div class="modal-grid">
+        <div class="modal-stat"><small>Team Split</small><b id="m-split">—</b></div>
+        <div class="modal-stat"><small>Radar</small><b id="m-ping">—</b></div>
+        <div class="modal-stat"><small>Hunter Win</small><b id="m-hwin">—</b></div>
+        <div class="modal-stat"><small>Runner Win</small><b id="m-rwin">—</b></div>
       </div>
-      <div style="padding:12px 14px;border-radius:12px;background:rgba(255,46,35,0.08);border:1px solid rgba(255,46,35,0.22);font-size:13px;color:#FFD0CC;">
-        <b>Pro Tip:</b> <span id="m-tip"></span>
+      <div style="font-size:13px;color:var(--muted);border-top:1px solid var(--border);padding-top:12px;">
+        <strong style="color:var(--accent);">Tip:</strong> <span id="m-tip"></span>
       </div>
     </div>
   </div>
 
-  <script>
-    const rand = (a, b) => a + Math.random() * (b - a);
-    const pick = arr => arr[Math.floor(Math.random() * arr.length)];
-    const GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#?*◈Δ';
-    const PALETTE = ['#FF2E23', '#FFB703', '#2EE59D', '#22D3EE', '#A78BFA'];
+  <!-- GSAP + ScrollTrigger + Lenis (PDF Ch. 5D) -->
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/gsap.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/ScrollTrigger.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.20/dist/lenis.min.js"></script>
 
-    function scrambleText(el, target, speed = 26) {
-      let frame = 0;
-      const total = Math.max(10, target.length * 2);
-      clearInterval(el._scr);
-      el._scr = setInterval(() => {
-        frame++;
-        const resolved = Math.floor((frame / total) * target.length);
-        let out = '';
-        for (let i = 0; i < target.length; i++) {
-          if (target[i] === ' ') out += ' ';
-          else if (i < resolved) out += target[i];
-          else out += GLYPHS[Math.floor(Math.random() * GLYPHS.length)];
-        }
-        el.textContent = out;
-        if (frame >= total) { el.textContent = target; clearInterval(el._scr); }
-      }, speed);
+  <!-- Main 3D + Interactive App Module -->
+  <script type="module">
+    import * as THREE from 'three';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    // ------------------------------------------------------------------
+    // REAL SHADOWTAG DATA (9 themes from shadow_theme.dart + 8 logos)
+    // ------------------------------------------------------------------
+    const THEMES = [
+      { id: 'obsidian_stealth', name: 'Obsidian Stealth', bg: '#07080b', surface: 'rgba(14,16,23,0.86)', solid: '#0f1219', text: '#f8fafc', muted: '#94a3b8', accent: '#ff2d46', onAccent: '#ffffff', border: 'rgba(255,255,255,0.11)', borderHi: 'rgba(255,255,255,0.22)', soft: 'rgba(255,45,70,0.14)', light: false },
+      { id: 'phantom_acid',     name: 'Phantom Acid',     bg: '#0b0d0c', surface: 'rgba(18,22,20,0.86)', solid: '#141816', text: '#f8fafc', muted: '#9ca3af', accent: '#c8ff2e', onAccent: '#0b0d0c', border: 'rgba(255,255,255,0.11)', borderHi: 'rgba(200,255,46,0.35)', soft: 'rgba(200,255,46,0.14)', light: false },
+      { id: 'midnight_ops',     name: 'Midnight Ops',     bg: '#06101b', surface: 'rgba(10,22,36,0.86)', solid: '#0c1b2c', text: '#f8fafc', muted: '#94a3b8', accent: '#00d4ff', onAccent: '#04121f', border: 'rgba(255,255,255,0.11)', borderHi: 'rgba(0,212,255,0.35)', soft: 'rgba(0,212,255,0.14)', light: false },
+      { id: 'thermal_amber',    name: 'Thermal Amber',    bg: '#100d09', surface: 'rgba(24,19,14,0.86)', solid: '#1c1610', text: '#fef7ed', muted: '#a8a29e', accent: '#f59e0b', onAccent: '#140c02', border: 'rgba(255,255,255,0.11)', borderHi: 'rgba(245,158,11,0.38)', soft: 'rgba(245,158,11,0.14)', light: false },
+      { id: 'eclipse_violet',   name: 'Eclipse Violet',   bg: '#0b0816', surface: 'rgba(20,14,34,0.86)', solid: '#17102a', text: '#f5f3ff', muted: '#a5b4fc', accent: '#8b5cf6', onAccent: '#ffffff', border: 'rgba(255,255,255,0.11)', borderHi: 'rgba(139,92,246,0.40)', soft: 'rgba(139,92,246,0.16)', light: false },
+      { id: 'tactical_paper',   name: 'Tactical Paper',   bg: '#ecebe6', surface: 'rgba(255,255,255,0.86)', solid: '#ffffff', text: '#111318', muted: '#475569', accent: '#dc310e', onAccent: '#ffffff', border: 'rgba(17,19,24,0.10)', borderHi: 'rgba(17,19,24,0.22)', soft: 'rgba(220,49,14,0.12)', light: true },
+      { id: 'liquid_chrome',    name: 'Liquid Chrome',    bg: '#0e1116', surface: 'rgba(22,27,34,0.86)', solid: '#181e26', text: '#f1f5f9', muted: '#94a3b8', accent: '#60a5fa', onAccent: '#07111e', border: 'rgba(255,255,255,0.13)', borderHi: 'rgba(96,165,250,0.40)', soft: 'rgba(96,165,250,0.14)', light: false },
+      { id: 'daylight_sport',   name: 'Daylight Sport',   bg: '#ffffff', surface: 'rgba(248,250,252,0.92)', solid: '#f8fafc', text: '#0b1020', muted: '#475569', accent: '#1d4ed8', onAccent: '#ffffff', border: 'rgba(11,16,32,0.10)', borderHi: 'rgba(29,78,216,0.30)', soft: 'rgba(29,78,216,0.11)', light: true },
+      { id: 'aero_glass',       name: 'Liquid Glass',     bg: '#090c12', surface: 'rgba(255,255,255,0.06)', solid: '#111622', text: '#f8fafc', muted: '#cbd5e1', accent: '#38bdf8', onAccent: '#04121f', border: 'rgba(255,255,255,0.22)', borderHi: 'rgba(255,255,255,0.42)', soft: 'rgba(56,189,248,0.14)', light: false }
+    ];
+    const LOGOS = ['logo_13.png', 'logo_1.png', 'logo_2.png', 'logo_3.png', 'logo_9.png', 'logo_10.png', 'logo_12.png', 'logo_14.png'];
+    const MODE_INFO = {
+      classic:  { badge: 'CLASSIC',   title: 'Classic',   desc: "Pure GPS hide and seek. Tagged? You're out. Watch live.", split: '1 Hunter / 5 Players', ping: 'Periodic snapshot', hwin: 'Tag every Runner', rwin: 'Survive timer', tip: 'Save stealth tools for the final shrinking minute.' },
+      outbreak: { badge: 'INFECTION', title: 'Infection', desc: 'Every tagged Runner immediately joins the Hunters.', split: 'Starts 1:5, grows', ping: 'Periodic + convert', hwin: 'Convert all Runners', rwin: 'Last survivor wins', tip: 'Split away from teammates early so one ambush cannot turn the squad.' },
+      imposter: { badge: 'STEALTH',   title: 'Imposter',  desc: "Tagged? Nobody's told. Mind games inside every lobby.", split: 'Hidden Hunter(s)', ping: 'Decoy-masked', hwin: 'Eliminate Runners', rwin: 'Outlast countdown', tip: 'Watch who goes quiet on team radio right before a ping.' },
+      mrx:      { badge: '1 VS ALL',  title: 'Mr. X',     desc: 'Runners see hunters live while evading across the entire map.', split: '1 Fugitive vs All', ping: 'Live hunter radar', hwin: 'Capture fugitive', rwin: 'Evade until 00:00', tip: 'Break line of sight right after a turn and double back.' },
+      curfew:   { badge: 'SHRINKING', title: 'Curfew',    desc: 'The safe zone collapses tightly around the center, forcing close chases.', split: '1 Hunter / 5 Players', ping: 'Zone-pressured', hwin: 'Tag all Runners', rwin: 'Hold final zone', tip: 'Stay clear of dead-end walls when the perimeter closes in.' }
+    };
+
+    // ------------------------------------------------------------------
+    // SAFE WEBGL PROBE & REDUCED MOTION (PDF Ch. 11 — releases probe context!)
+    // ------------------------------------------------------------------
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const isMobile = window.innerWidth <= 900;
+
+    function hasWebGL2() {
+      try {
+        const c = document.createElement('canvas');
+        const gl = c.getContext('webgl2') || c.getContext('webgl');
+        if (!gl) return false;
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return true;
+      } catch {
+        return false;
+      }
     }
 
-    // 1. Marquee
-    const mqItems = [
-      'CLASSIC MANHUNT', 'OUTBREAK SWARM', 'IMPOSTER STEALTH', 'MR. X 1vALL',
-      'CURFEW SHRINK', 'RANDOM ???', 'FREEHAND ZONES', 'LOCK-SCREEN QR',
-      'TEAM RADIO', '120 HZ ADAPTIVE VRR', 'MIN 3 PLAYERS'
-    ].map(t => `<span><i>●</i>${t}</span>`).join('');
-    document.getElementById('marquee-track').innerHTML = mqItems + mqItems;
+    // ------------------------------------------------------------------
+    // UI CONFIGURATOR (works whether WebGL is on or fallback!)
+    // ------------------------------------------------------------------
+    let threeThemeHook = () => {};
+    let threeLogoHook = () => {};
+    let activeTheme = THEMES[0];
 
-    // 2. Scroll Progress + Scroll-Scrubbed Showcase Target
-    const progressEl = document.getElementById('scroll-progress');
-    const stageEl = document.getElementById('scroll-stage');
-    const beats = Array.from(document.querySelectorAll('.beat'));
-    const stagePhase = document.getElementById('stage-phase');
-    const stageZone = document.getElementById('stage-zone');
-    const stageBar = document.getElementById('stage-bar');
-    const stageLog = document.getElementById('stage-log');
-    let targetScrub = 0, smoothScrub = 0;
-
-    function updateScroll() {
-      const h = document.documentElement;
-      const d = Math.max(1, h.scrollHeight - h.clientHeight);
-      progressEl.style.width = `${Math.min(100, (h.scrollTop / d) * 100)}%`;
-      const rect = stageEl.getBoundingClientRect();
-      const total = Math.max(1, stageEl.offsetHeight - window.innerHeight);
-      targetScrub = Math.max(0, Math.min(1, -rect.top / total));
+    function applyTheme(theme) {
+      activeTheme = theme;
+      const root = document.documentElement.style;
+      root.setProperty('--bg', theme.bg);
+      root.setProperty('--surface', theme.surface);
+      root.setProperty('--surface-solid', theme.solid);
+      root.setProperty('--text', theme.text);
+      root.setProperty('--muted', theme.muted);
+      root.setProperty('--accent', theme.accent);
+      root.setProperty('--on-accent', theme.onAccent);
+      root.setProperty('--border', theme.border);
+      root.setProperty('--border-hi', theme.borderHi);
+      root.setProperty('--accent-soft', theme.soft);
+      document.querySelectorAll('.swatch').forEach(b => b.classList.toggle('active', b.dataset.id === theme.id));
+      threeThemeHook(theme);
     }
-    window.addEventListener('scroll', updateScroll, { passive: true });
-    updateScroll();
 
-    beats.forEach((b, idx) => {
-      b.addEventListener('click', () => {
-        if (window.innerWidth <= 900) {
-          targetScrub = idx / 2;
-        } else {
-          const total = Math.max(1, stageEl.offsetHeight - window.innerHeight);
-          const top = stageEl.offsetTop + (idx / 2.2) * total;
-          window.scrollTo({ top, behavior: 'smooth' });
-        }
-      });
+    const swatchBox = document.getElementById('theme-swatches');
+    THEMES.forEach((th, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'swatch' + (i === 0 ? ' active' : '');
+      btn.dataset.id = th.id;
+      btn.innerHTML = `<i style="background:${th.accent};"></i>${th.name}`;
+      btn.addEventListener('click', () => applyTheme(th));
+      swatchBox.appendChild(btn);
     });
 
-    // 3. Spotlight & Gentle 3D Tilt
-    document.querySelectorAll('.spotlight').forEach(card => {
-      card.addEventListener('pointermove', e => {
-        const r = card.getBoundingClientRect();
-        const x = e.clientX - r.left, y = e.clientY - r.top;
-        card.style.setProperty('--mx', `${x}px`);
-        card.style.setProperty('--my', `${y}px`);
-        if (card.classList.contains('mode-card')) {
-          const rx = ((y / r.height) - 0.5) * -5;
-          const ry = ((x / r.width) - 0.5) * 5;
-          card.style.transform = `perspective(900px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) translateY(-4px)`;
-        }
+    const logoBox = document.getElementById('logo-picks');
+    const navLogo = document.getElementById('nav-logo');
+    LOGOS.forEach((file, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'logo-pick' + (i === 0 ? ' active' : '');
+      btn.setAttribute('aria-label', `Select app logo ${i + 1}`);
+      btn.innerHTML = `<img src="${file}" alt="" />`;
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.logo-pick').forEach(el => el.classList.remove('active'));
+        btn.classList.add('active');
+        navLogo.src = file;
+        threeLogoHook(file);
       });
-      card.addEventListener('pointerleave', () => {
-        if (card.classList.contains('mode-card')) card.style.transform = '';
-      });
+      logoBox.appendChild(btn);
     });
 
-    // 4. Reveal Observer
-    const io = new IntersectionObserver(entries => {
-      entries.forEach((entry, idx) => {
-        if (!entry.isIntersecting) return;
-        setTimeout(() => entry.target.classList.add('in'), idx * 50);
-        io.unobserve(entry.target);
-      });
-    }, { threshold: 0.08 });
-    document.querySelectorAll('.reveal').forEach(el => io.observe(el));
-
-    // 5. Eyebrow Cycle
-    const eyebrowEl = document.getElementById('eyebrow-text');
-    const eyebrows = ['Real-World GPS Hide & Seek', 'Custom Satellite Play Zones', 'Instant QR Lock-Screen Tagging', 'Auto 1:5 Hunter Scaling'];
-    let ebIdx = 0;
-    setInterval(() => {
-      ebIdx = (ebIdx + 1) % eyebrows.length;
-      eyebrowEl.style.opacity = '0';
-      setTimeout(() => { eyebrowEl.textContent = eyebrows[ebIdx]; eyebrowEl.style.transition = 'opacity 0.4s'; eyebrowEl.style.opacity = '1'; }, 260);
-    }, 4200);
-
-    // 6. Random ??? Scrambler
+    // Random card scrambler
     const rBadge = document.getElementById('random-badge');
     const rTitle = document.getElementById('random-title');
-    const rHint = document.getElementById('random-hint');
-    const rCard = document.getElementById('random-card');
-    const rBadges = ['MYSTERY', 'SEALED', 'LOCKED', 'REDACTED', 'HIDDEN'];
-    let randomBurst = 0;
-    let randomSpin = null;
-    function rollRandomCard() {
-      if (randomSpin) clearInterval(randomSpin);
-      randomBurst = 1.0;
-      const preview = ['CLASSIC?', 'INFECTION?', 'IMPOSTER?', 'MR. X?', 'CURFEW?'];
-      let step = 0;
-      randomSpin = setInterval(() => {
-        rBadge.textContent = pick(preview);
-        step++;
-        if (step >= 6) { clearInterval(randomSpin); randomSpin = null; rBadge.textContent = pick(rBadges); scrambleText(rTitle, 'Random ???', 26); }
-      }, 85);
-      rHint.textContent = `Seed 0x${Math.floor(rand(0x1000, 0xFFFF)).toString(16).toUpperCase()}`;
-    }
-    rCard.addEventListener('click', rollRandomCard);
-    setInterval(() => {
-      if (Math.random() < 0.4) rBadge.textContent = pick(rBadges);
-      if (Math.random() < 0.25) scrambleText(rTitle, 'Random ???', 28);
-    }, 2800);
-
-    // 7. Steps Traveling Glow
-    const stepCards = Array.from(document.querySelectorAll('#steps-grid .step'));
-    let activeStep = 0;
-    setInterval(() => {
-      stepCards.forEach((c, i) => c.classList.toggle('wave-active', i === activeStep));
-      activeStep = (activeStep + 1) % stepCards.length;
-    }, 1100);
-
-    // 8. Ambient Canvas + Ripples
-    const ambCanvas = document.getElementById('ambient-canvas');
-    const ambCtx = ambCanvas.getContext('2d');
-    let aw = 0, ah = 0;
-    const ripples = [];
-    function emitRipple(x, y, color = '#FF2E23', maxR = 160, alpha = 0.28) {
-      ripples.push({ x, y, r: 8, maxR, color, alpha });
-    }
-    window.addEventListener('pointerdown', e => emitRipple(e.clientX, e.clientY, pick(PALETTE), 170, 0.30));
-    document.getElementById('pulse-btn').addEventListener('click', () => {
-      emitRipple(aw * 0.5, ah * 0.4, '#FF2E23', 320, 0.35);
-      rollRandomCard();
-    });
-    setInterval(() => { if (ripples.length < 3) emitRipple(rand(aw * 0.2, aw * 0.8), rand(ah * 0.15, ah * 0.85), '#FF2E23', 130, 0.12); }, 3400);
-
-    // 9. Canvases Setup
-    const stCanvas = document.getElementById('stage-canvas');
-    const stCtx = stCanvas.getContext('2d');
-    const modeCanvases = Array.from(document.querySelectorAll('.mode-card')).map(card => ({
-      card, c: card.querySelector('.mode-canvas'), ctx: card.querySelector('.mode-canvas').getContext('2d'), type: card.dataset.anim
-    }));
-    const featCanvases = Array.from(document.querySelectorAll('.feat-canvas')).map(c => ({
-      c, ctx: c.getContext('2d'), type: c.dataset.feat
-    }));
-    const hzCanvas = document.getElementById('horizon-canvas');
-    const hzCtx = hzCanvas.getContext('2d');
-
-    function sizeAll() {
-      aw = ambCanvas.width = window.innerWidth;
-      ah = ambCanvas.height = window.innerHeight;
-      stCanvas.width = stCanvas.clientWidth || 460;
-      stCanvas.height = stCanvas.clientHeight || 360;
-      for (const m of modeCanvases) { m.c.width = m.card.clientWidth || 300; m.c.height = m.card.clientHeight || 226; }
-      for (const f of featCanvases) { f.c.width = f.c.clientWidth || 280; f.c.height = f.c.clientHeight || 110; }
-      hzCanvas.width = hzCanvas.clientWidth || 900;
-      hzCanvas.height = hzCanvas.clientHeight || 48;
-    }
-    window.addEventListener('resize', sizeAll);
-    setTimeout(sizeAll, 60);
-
-    let t = 0;
-    function tick() {
-      t += 0.015;
-      if (randomBurst > 0) randomBurst = Math.max(0, randomBurst - 0.02);
-      smoothScrub += (targetScrub - smoothScrub) * 0.12;
-
-      // Update active beat & HUD from scroll scrub
-      const beatIdx = smoothScrub < 0.34 ? 0 : smoothScrub < 0.72 ? 1 : 2;
-      beats.forEach((b, i) => b.classList.toggle('active', i === beatIdx));
-      if (beatIdx === 0) {
-        stagePhase.textContent = 'PHASE 01 · ZONE DRAW';
-        stageZone.textContent = 'ZONE 520M';
-        stageLog.textContent = 'POLYGON LOCKED';
-        stageBar.style.width = '92%';
-      } else if (beatIdx === 1) {
-        stagePhase.textContent = 'PHASE 02 · RADAR SWEEP';
-        stageZone.textContent = 'ZONE 390M';
-        stageLog.textContent = 'PING #4 BROADCAST';
-        stageBar.style.width = '64%';
-      } else {
-        stagePhase.textContent = 'PHASE 03 · QR INTERCEPT';
-        stageZone.textContent = 'ZONE 160M';
-        stageLog.textContent = 'TAG VERIFIED ✓';
-        stageBar.style.width = '28%';
-      }
-
-      // A. Ambient ripples
-      ambCtx.clearRect(0, 0, aw, ah);
-      for (let i = ripples.length - 1; i >= 0; i--) {
-        const rp = ripples[i];
-        rp.r += 2.2;
-        const p = rp.r / rp.maxR;
-        if (p >= 1) { ripples.splice(i, 1); continue; }
-        ambCtx.beginPath(); ambCtx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
-        ambCtx.strokeStyle = rp.color; ambCtx.globalAlpha = (1 - p) * rp.alpha;
-        ambCtx.lineWidth = 1.6; ambCtx.stroke(); ambCtx.globalAlpha = 1;
-      }
-
-      // B. Scroll-Scrubbed Tactical Street Arena Canvas
-      const sw = stCanvas.width, sh = stCanvas.height;
-      const cx = sw / 2, cy = sh / 2;
-      stCtx.clearRect(0, 0, sw, sh);
-
-      // Subtle street blocks zooming gently with scroll
-      const zoom = 1 + smoothScrub * 0.35;
-      stCtx.save();
-      stCtx.translate(cx, cy);
-      stCtx.scale(zoom, zoom);
-      stCtx.strokeStyle = 'rgba(255,255,255,0.045)';
-      stCtx.lineWidth = 1;
-      for (let x = -280; x <= 280; x += 48) {
-        stCtx.beginPath(); stCtx.moveTo(x, -220); stCtx.lineTo(x, 220); stCtx.stroke();
-      }
-      for (let y = -220; y <= 220; y += 44) {
-        stCtx.beginPath(); stCtx.moveTo(-280, y); stCtx.lineTo(280, y); stCtx.stroke();
-      }
-
-      // Zone polygon shrinking with scroll
-      const shrink = 1 - Math.max(0, smoothScrub - 0.55) * 0.95;
-      const poly = [[-130, -85], [40, -110], [145, -35], [115, 95], [-60, 105], [-145, 25]].map(([x, y]) => [x * shrink, y * shrink]);
-      const drawPct = Math.min(1, 0.25 + smoothScrub * 2.4);
-      const count = Math.max(2, Math.floor(drawPct * poly.length));
-
-      stCtx.beginPath();
-      for (let i = 0; i < count; i++) {
-        if (i === 0) stCtx.moveTo(poly[i][0], poly[i][1]);
-        else stCtx.lineTo(poly[i][0], poly[i][1]);
-      }
-      if (count === poly.length) {
-        stCtx.closePath();
-        stCtx.fillStyle = 'rgba(255, 46, 35, 0.08)';
-        stCtx.fill();
-      }
-      stCtx.strokeStyle = 'rgba(255, 46, 35, 0.85)';
-      stCtx.lineWidth = 2.2;
-      stCtx.stroke();
-
-      for (let i = 0; i < count; i++) {
-        stCtx.beginPath(); stCtx.arc(poly[i][0], poly[i][1], 4, 0, Math.PI * 2);
-        stCtx.fillStyle = '#FFB703'; stCtx.fill();
-      }
-
-      // Radar sweep active in beat 1 & 2
-      if (smoothScrub > 0.2) {
-        const ang = t * 1.6 + smoothScrub * 4;
-        stCtx.beginPath();
-        stCtx.moveTo(0, 0);
-        stCtx.arc(0, 0, 110 * shrink, ang - 0.7, ang);
-        stCtx.closePath();
-        stCtx.fillStyle = 'rgba(255,46,35,0.20)';
-        stCtx.fill();
-      }
-
-      // Runner & Hunter dots converging as you scroll
-      const rDots = [
-        [85 * shrink, -45 * shrink],
-        [-75 * shrink, 55 * shrink],
-        [35 * shrink, 60 * shrink],
-      ];
-      rDots.forEach(([rx, ry], idx) => {
-        const isTagged = smoothScrub > 0.82 && idx === 0;
-        stCtx.beginPath(); stCtx.arc(rx, ry, 5.5, 0, Math.PI * 2);
-        stCtx.fillStyle = isTagged ? '#FF2E23' : '#2EE59D'; stCtx.fill();
-        if (smoothScrub > 0.35) {
-          const pr = (t * 26 + idx * 12) % 34;
-          stCtx.beginPath(); stCtx.arc(rx, ry, pr, 0, Math.PI * 2);
-          stCtx.strokeStyle = isTagged ? 'rgba(255,46,35,0.45)' : 'rgba(46,229,157,0.35)';
-          stCtx.stroke();
-        }
-      });
-
-      // Hunter moving toward target 0 on scroll
-      const hx = (smoothScrub * 80) * shrink;
-      const hy = (smoothScrub * -42) * shrink;
-      stCtx.beginPath(); stCtx.arc(hx, hy, 6.5, 0, Math.PI * 2);
-      stCtx.fillStyle = '#FF2E23'; stCtx.fill();
-      stCtx.restore();
-
-      // C. Mode Card Mini-Canvases
-      for (const m of modeCanvases) {
-        const { ctx, c, type } = m;
-        const w = c.width, h = c.height;
-        ctx.clearRect(0, 0, w, h);
-        const mx = w * 0.80, my = h * 0.30;
-        if (type === 'classic') {
-          for (let i = 0; i < 3; i++) {
-            const p = (t * 0.32 + i / 3) % 1;
-            ctx.beginPath(); ctx.arc(mx, my, 8 + p * 54, 0, Math.PI * 2);
-            ctx.strokeStyle = `rgba(255,46,35,${(1 - p) * 0.48})`; ctx.lineWidth = 1.6; ctx.stroke();
-          }
-          ctx.beginPath(); ctx.arc(mx, my, 4, 0, Math.PI * 2); ctx.fillStyle = '#FF2E23'; ctx.fill();
-        } else if (type === 'outbreak') {
-          for (let i = 0; i < 6; i++) {
-            const a = t * 0.65 + (i * Math.PI * 2) / 6;
-            const r = 24 + Math.sin(t * 2 + i) * 10;
-            const px = mx + Math.cos(a) * r, py = my + Math.sin(a) * r;
-            ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(px, py); ctx.strokeStyle = 'rgba(255,69,58,0.34)'; ctx.stroke();
-            ctx.beginPath(); ctx.arc(px, py, 3.2, 0, Math.PI * 2); ctx.fillStyle = '#FF5C52'; ctx.fill();
-          }
-          ctx.beginPath(); ctx.arc(mx, my, 5, 0, Math.PI * 2); ctx.fillStyle = '#FF2E23'; ctx.fill();
-        } else if (type === 'imposter') {
-          for (let k = 0; k < 2; k++) {
-            ctx.beginPath();
-            for (let x = w * 0.35; x <= w; x += 5) {
-              const y = my + Math.sin(x * 0.04 + t * (1.8 + k * 0.9)) * (14 - k * 5);
-              if (x === w * 0.35) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-            }
-            ctx.strokeStyle = k === 0 ? 'rgba(167,139,250,0.65)' : 'rgba(34,211,238,0.4)'; ctx.lineWidth = 1.8; ctx.stroke();
-          }
-        } else if (type === 'mrx') {
-          ctx.beginPath(); ctx.arc(mx, my, 44, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(46,229,157,0.22)'; ctx.stroke();
-          ctx.beginPath(); ctx.moveTo(mx, my); ctx.arc(mx, my, 44, t * 1.8, t * 1.8 + 0.78); ctx.closePath();
-          ctx.fillStyle = 'rgba(46,229,157,0.28)'; ctx.fill();
-          ctx.beginPath(); ctx.arc(mx + 18, my - 14, 3, 0, Math.PI * 2); ctx.fillStyle = '#2EE59D'; ctx.fill();
-        } else if (type === 'curfew') {
-          const r = 24 + (0.5 + 0.5 * Math.cos(t * 1.4)) * 20;
-          ctx.beginPath();
-          for (let i = 0; i < 6; i++) {
-            const a = t * 0.45 + (i * Math.PI * 2) / 6;
-            const px = mx + Math.cos(a) * r, py = my + Math.sin(a) * r;
-            if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-          }
-          ctx.closePath(); ctx.strokeStyle = 'rgba(255,183,3,0.68)'; ctx.lineWidth = 2; ctx.stroke();
-        } else if (type === 'random') {
-          const sides = 3 + (Math.floor(t * 1.8 + randomBurst * 8) % 5);
-          const col = PALETTE[Math.floor(t * 2 + randomBurst * 10) % PALETTE.length];
-          ctx.save(); ctx.translate(mx, my); ctx.rotate(t * (1.2 + randomBurst * 5));
-          ctx.beginPath();
-          for (let i = 0; i < sides; i++) {
-            const a = (i * Math.PI * 2) / sides;
-            const r = 24 + Math.sin(t * 5 + i * 2) * 8;
-            if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r); else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-          }
-          ctx.closePath(); ctx.strokeStyle = col; ctx.lineWidth = 2.2; ctx.stroke(); ctx.restore();
-          ctx.font = '600 12px "JetBrains Mono", monospace'; ctx.fillStyle = col;
-          ctx.fillText(Math.random() < 0.1 + randomBurst * 0.5 ? pick(['?', '!', '#']) : '?', mx - 4, my + 4);
-        }
-      }
-
-      // D. Bento Feature Micro-Canvases
-      for (const f of featCanvases) {
-        const { ctx, c, type } = f;
-        const w = c.width, h = c.height;
-        ctx.clearRect(0, 0, w, h);
-        if (type === 'polygon') {
-          const pts = [[0.14, 0.75], [0.28, 0.22], [0.54, 0.18], [0.84, 0.34], [0.74, 0.78], [0.42, 0.82]];
-          const progress = (t * 0.28) % 1.25;
-          const cnt = Math.min(pts.length, Math.floor(progress * pts.length) + 1);
-          ctx.beginPath();
-          for (let i = 0; i < cnt; i++) {
-            const px = pts[i][0] * w, py = pts[i][1] * h;
-            if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-          }
-          if (cnt === pts.length) { ctx.closePath(); ctx.fillStyle = 'rgba(255,46,35,0.12)'; ctx.fill(); }
-          ctx.strokeStyle = '#FF2E23'; ctx.lineWidth = 2; ctx.stroke();
-          for (let i = 0; i < cnt; i++) {
-            ctx.beginPath(); ctx.arc(pts[i][0] * w, pts[i][1] * h, 3.5, 0, Math.PI * 2); ctx.fillStyle = '#FFB703'; ctx.fill();
-          }
-        } else if (type === 'qr') {
-          const sz = 54, ox = w / 2 - sz / 2, oy = h / 2 - sz / 2;
-          for (let r = 0; r < 6; r++) {
-            for (let col = 0; col < 6; col++) {
-              if ((r * 5 + col * 7) % 3 !== 0) {
-                ctx.fillStyle = 'rgba(250,247,245,0.74)'; ctx.fillRect(ox + col * 9, oy + r * 9, 6, 6);
-              }
-            }
-          }
-          const ly = oy + ((Math.sin(t * 2.5) + 1) / 2) * sz;
-          ctx.fillStyle = '#FF2E23'; ctx.fillRect(ox - 14, ly, sz + 28, 2.2);
-        } else if (type === 'radio') {
-          const bars = 20, bw = (w - 48) / bars;
-          for (let i = 0; i < bars; i++) {
-            const fall = Math.sin((i / (bars - 1)) * Math.PI);
-            const amp = (0.18 + 0.72 * Math.abs(Math.sin(t * 3.8 + i * 0.5))) * fall;
-            const hh2 = Math.max(4, amp * (h * 0.72));
-            ctx.fillStyle = '#2EE59D'; ctx.globalAlpha = 0.35 + fall * 0.65;
-            ctx.fillRect(24 + i * bw, (h - hh2) / 2, Math.max(2, bw - 3), hh2);
-          }
-          ctx.globalAlpha = 1;
-        } else if (type === 'hz') {
-          ctx.beginPath();
-          for (let x = 18; x <= w - 18; x += 4) {
-            const nx = (x - 18) / (w - 36);
-            const y = h / 2 + Math.sin(nx * 14 - t * 4.2) * 18 * Math.sin(nx * Math.PI);
-            if (x === 18) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-          }
-          ctx.strokeStyle = '#FFB703'; ctx.lineWidth = 2.2; ctx.stroke();
-        } else if (type === 'health') {
-          ctx.beginPath();
-          for (let x = 18; x <= w - 18; x += 3) {
-            const p = (((x - 18) / (w - 36)) + t * 0.32) % 1;
-            let y = h * 0.56;
-            if (p > 0.44 && p < 0.47) y -= 22; else if (p >= 0.47 && p < 0.50) y += 15; else if (p >= 0.50 && p < 0.53) y -= 9;
-            if (x === 18) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-          }
-          ctx.strokeStyle = '#B8FF3B'; ctx.lineWidth = 2; ctx.stroke();
-        }
-      }
-
-      // E. Horizon Wave
-      const hzw = hzCanvas.width, hzh = hzCanvas.height;
-      hzCtx.clearRect(0, 0, hzw, hzh);
-      for (let k = 0; k < 2; k++) {
-        hzCtx.beginPath();
-        for (let x = 0; x <= hzw; x += 6) {
-          const nx = x / hzw;
-          const y = hzh / 2 + Math.sin(nx * 10 + t * (1.8 + k * 0.8)) * (8 + k * 3) * Math.sin(nx * Math.PI);
-          if (x === 0) hzCtx.moveTo(x, y); else hzCtx.lineTo(x, y);
-        }
-        hzCtx.strokeStyle = k === 0 ? 'rgba(255,46,35,0.45)' : 'rgba(255,183,3,0.25)';
-        hzCtx.lineWidth = 1.6; hzCtx.stroke();
-      }
-
-      requestAnimationFrame(tick);
-    }
-    requestAnimationFrame(tick);
-
-    // 10. Auto-Scaler Calculator
-    const pSlider = document.getElementById('player-slider');
-    const pCount = document.getElementById('player-count-lbl');
-    const hCount = document.getElementById('hunter-count-lbl');
-    const rCount = document.getElementById('runner-count-lbl');
-    const dotArena = document.getElementById('dot-arena');
-    function renderScale() {
-      const total = parseInt(pSlider.value, 10);
-      const hunters = Math.ceil(total / 5);
-      pCount.textContent = total;
-      hCount.textContent = hunters;
-      rCount.textContent = total - hunters;
-      dotArena.innerHTML = '';
-      for (let i = 0; i < total; i++) {
-        const d = document.createElement('span');
-        d.className = 'p-dot ' + (i < hunters ? 'hunter' : 'runner');
-        dotArena.appendChild(d);
-      }
-    }
-    pSlider.addEventListener('input', renderScale);
-    renderScale();
-
-    // 11. FAQ Accordion
-    document.querySelectorAll('.faq-q').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const item = btn.closest('.faq-item');
-        const wasOpen = item.classList.contains('open');
-        document.querySelectorAll('.faq-item.open').forEach(el => el.classList.remove('open'));
-        if (!wasOpen) item.classList.add('open');
-      });
+    const rNames = ['CLASSIC?', 'INFECTION?', 'IMPOSTER?', 'MR. X?', 'CURFEW?'];
+    document.getElementById('random-btn').addEventListener('click', () => {
+      let n = 0;
+      const iv = setInterval(() => {
+        rBadge.textContent = rNames[n % rNames.length];
+        n++;
+        if (n >= 7) { clearInterval(iv); rBadge.textContent = 'LOCKED'; rTitle.textContent = 'Random ???'; }
+      }, 75);
     });
 
-    // 12. Mode Modal
-    const MODE_INFO = {
-      classic: { badge: 'POPULAR', title: 'Classic Manhunt', desc: 'Pure real-world Hide & Seek. Runners evade inside the shrinking zone while Hunters track periodic GPS snapshots.', split: '1 Hunter / 5 Players', ping: 'Periodic snapshot', hwin: 'Tag every Runner', rwin: 'Survive full timer', tip: 'Save Ghost Cloak until the final 2 minutes when the safe zone gets tight.' },
-      outbreak: { badge: 'CONTAGION', title: 'Outbreak', desc: 'Every tagged Runner converts into a Hunter immediately. One mistake flips the entire lobby against the survivors.', split: 'Starts 1 : 5, grows', ping: 'Periodic + convert', hwin: 'Convert all Runners', rwin: 'Last survivor wins', tip: 'Split away from teammates early so one ambush cannot turn the whole squad.' },
-      imposter: { badge: 'STEALTH', title: 'Imposter', desc: 'Silent tags and deceptive decoy pings turn the lobby into a mind game where trust is dangerous.', split: 'Hidden Hunter(s)', ping: 'Decoy-masked', hwin: 'Eliminate Runners', rwin: 'Outlast countdown', tip: 'Watch who stays quiet on team radio right before pings drop.' },
-      mrx: { badge: '1 VS ALL', title: 'Mr. X', desc: 'One high-value fugitive against the entire lobby, armed with tactical stealth options while Hunters sweep the map.', split: '1 Fugitive vs All', ping: 'Reverse radar', hwin: 'Capture Mr. X', rwin: 'Evade until 00:00', tip: 'Break line of sight right after a ping and double back perpendicular.' },
-      curfew: { badge: 'SHRINKING', title: 'Curfew', desc: 'An aggressive tightening perimeter collapses toward the center, forcing fast close-quarters chases.', split: '1 Hunter / 5 Players', ping: 'Zone-pressured', hwin: 'Tag all Runners', rwin: 'Hold final zone', tip: 'Never get pinned behind dead-end fences when the perimeter closes in.' },
-    };
+    // Mode modal
     const modal = document.getElementById('mode-modal');
     document.querySelectorAll('.mode-card').forEach(card => {
-      const k = card.dataset.anim;
+      const k = card.dataset.mode;
       if (k === 'random') return;
       card.addEventListener('click', () => {
         const info = MODE_INFO[k];
@@ -1518,48 +813,78 @@
         modal.setAttribute('aria-hidden', 'false');
       });
     });
-    function closeModal() {
-      modal.classList.remove('show');
-      modal.setAttribute('aria-hidden', 'true');
-    }
+    const closeModal = () => { modal.classList.remove('show'); modal.setAttribute('aria-hidden', 'true'); };
     document.getElementById('m-close').addEventListener('click', closeModal);
     modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape' && modal.classList.contains('show')) closeModal(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
-    // 13. Copy Link, Health Ping & Latest GitHub Release
+    // Team balance auto-scaler
+    const pSlider = document.getElementById('player-slider');
+    const dotArena = document.getElementById('dot-arena');
+    const renderScale = () => {
+      const total = parseInt(pSlider.value, 10);
+      const hunters = Math.ceil(total / 5);
+      document.getElementById('player-count-lbl').textContent = total;
+      document.getElementById('hunter-count-lbl').textContent = hunters;
+      document.getElementById('runner-count-lbl').textContent = total - hunters;
+      dotArena.innerHTML = '';
+      for (let i = 0; i < total; i++) {
+        const d = document.createElement('span');
+        d.className = 'p-dot ' + (i < hunters ? 'hunter' : 'runner');
+        dotArena.appendChild(d);
+      }
+    };
+    pSlider.addEventListener('input', renderScale);
+    renderScale();
+
+    // FAQ accordion
+    document.querySelectorAll('.faq-q').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const item = btn.closest('.faq-item');
+        const open = item.classList.contains('open');
+        document.querySelectorAll('.faq-item.open').forEach(el => el.classList.remove('open'));
+        if (!open) item.classList.add('open');
+      });
+    });
+
+    // Copy link + Live health + GitHub Releases APK auto-fetch
     const copyBtn = document.getElementById('copy-link-btn');
     copyBtn.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(location.href);
-        copyBtn.textContent = 'Link Copied ✓';
-      } catch {
-        copyBtn.textContent = 'Copy Failed';
-      }
+      try { await navigator.clipboard.writeText(location.href); copyBtn.textContent = 'Link Copied ✓'; }
+      catch { copyBtn.textContent = 'Copy Failed'; }
       setTimeout(() => (copyBtn.textContent = 'Copy Site Link'), 1800);
     });
 
     const statusEl = document.getElementById('arena-status');
     const t0 = performance.now();
     fetch('https://shadowtag-worker.sriramlekha378.workers.dev/health')
-      .then(r => r.ok ? r.json() : null)
+      .then(r => (r.ok ? r.json() : null))
       .then(data => {
         if (!data || !data.ok) throw new Error('offline');
-        statusEl.querySelector('span').textContent = `Arena Online · ${Math.max(1, Math.round(performance.now() - t0))}ms`;
+        statusEl.querySelector('span').textContent = `Online · ${Math.max(1, Math.round(performance.now() - t0))}ms`;
       })
       .catch(() => {
-        statusEl.querySelector('i').style.background = '#FFB703';
-        statusEl.querySelector('span').textContent = 'Arena unreachable';
+        statusEl.querySelector('i').style.background = '#f59e0b';
+        statusEl.querySelector('i').style.boxShadow = '0 0 8px #f59e0b';
+        statusEl.querySelector('span').textContent = 'Offline';
       });
 
     fetch('https://api.github.com/repos/Sriram2010-Coder/ShadowTag/releases/latest')
-      .then(r => r.ok ? r.json() : null)
+      .then(r => (r.ok ? r.json() : null))
       .then(data => {
         if (!data || !data.tag_name) return;
         document.getElementById('nav-version').textContent = data.tag_name;
         const apk = (data.assets || []).find(a => (a.name || '').endsWith('.apk'));
         const btn = document.getElementById('download-btn');
         const meta = document.getElementById('release-meta');
-        if (apk && typeof apk.browser_download_url === 'string' && apk.browser_download_url.startsWith('https://')) {
+        const isAllowedUrl = (raw) => {
+          try {
+            const u = new URL(raw);
+            const h = u.hostname.toLowerCase();
+            return u.protocol === 'https:' && (h === 'github.com' || h.endsWith('.github.com') || h.endsWith('.githubusercontent.com'));
+          } catch { return false; }
+        };
+        if (apk && typeof apk.browser_download_url === 'string' && isAllowedUrl(apk.browser_download_url)) {
           btn.href = apk.browser_download_url;
           const mb = apk.size ? ` · ${(apk.size / (1024 * 1024)).toFixed(1)} MB` : '';
           btn.textContent = `Download APK (${data.tag_name})`;
@@ -1568,7 +893,304 @@
           meta.textContent = `Latest release ${data.tag_name}`;
         }
       })
-      .catch(() => { document.getElementById('release-meta').textContent = 'Android APK available on GitHub Releases'; });
+      .catch(() => { document.getElementById('release-meta').textContent = 'Latest release v3.6.0 · Direct Android APK on GitHub'; });
+
+    // Scroll progress hairline
+    const rail = document.getElementById('scroll-progress');
+    window.addEventListener('scroll', () => {
+      const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      rail.style.transform = `scaleX(${Math.min(1, window.scrollY / max)})`;
+    }, { passive: true });
+
+    // ------------------------------------------------------------------
+    // THREE.JS r186 INTERACTIVE 3D TACTICAL ARENA DIORAMA
+    // Follows PDF Ch. 02, 04, 05, 07, 10, 11, 12, 13
+    // ------------------------------------------------------------------
+    if (!hasWebGL2()) {
+      document.body.classList.add('no-webgl');
+    } else {
+      const canvas = document.getElementById('webgl');
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.toneMapping = THREE.AgXToneMapping; // PDF p. 26: keeps brand colors true!
+      renderer.toneMappingExposure = 1.08;
+      renderer.setClearColor(0x000000, 0);
+
+      const scene = new THREE.Scene();
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new RoomEnvironment();
+      scene.environment = pmrem.fromScene(roomEnv, 0.04).texture;
+      scene.environmentIntensity = 0.9;
+      roomEnv.dispose();
+      pmrem.dispose();
+
+      // Narrow product-shot lens (PDF p. 37 & 42: FOV 25–40, near 0.1)
+      const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.1, 100);
+      camera.position.set(0, 1.35, isMobile ? 8.8 : 6.4);
+
+      // Single crisp key light (PDF p. 26: one directional light + environment fill)
+      const keyLight = new THREE.DirectionalLight('#fff8f5', 2.2);
+      keyLight.position.set(4.5, 6.5, 5.5);
+      scene.add(keyLight);
+
+      // Rig group for damped cursor parallax (PDF p. 17: separate rig so rotations never fight)
+      const scrollGroup = new THREE.Group();
+      const parallaxRig = new THREE.Group();
+      const arena = new THREE.Group();
+      scrollGroup.add(parallaxRig);
+      parallaxRig.add(arena);
+      scene.add(scrollGroup);
+
+      // Initial resting placement: right side on desktop for clean headline negative space
+      scrollGroup.position.set(isMobile ? 0 : 1.55, isMobile ? 1.25 : 0.0, 0);
+      arena.rotation.set(0.55, -0.42, 0);
+
+      // Shared on-brand materials (PDF Ch. 12: 2–3 restrained materials)
+      const matBase = new THREE.MeshStandardMaterial({ color: '#141821', metalness: 0.55, roughness: 0.32 });
+      const matCity = new THREE.MeshStandardMaterial({ color: '#1f2533', metalness: 0.35, roughness: 0.45 });
+      const matAccent = new THREE.MeshStandardMaterial({
+        color: '#ff2d46', emissive: '#ff2d46', emissiveIntensity: 0.72, metalness: 0.25, roughness: 0.25
+      });
+      const matRunner = new THREE.MeshStandardMaterial({
+        color: '#2ee59d', emissive: '#2ee59d', emissiveIntensity: 0.85, metalness: 0.2, roughness: 0.2
+      });
+      const matGlassRim = new THREE.MeshPhysicalMaterial({
+        color: '#ffffff', metalness: 0.05, roughness: 0.12, transmission: 0.75, thickness: 0.2, transparent: true, opacity: 0.34
+      });
+
+      // 1. Machined tactical circular arena base
+      const baseMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.88, 0.16, 64), matBase);
+      baseMesh.position.y = -0.1;
+      arena.add(baseMesh);
+
+      // Crisp inner hairline rings
+      const outerRing = new THREE.Mesh(new THREE.TorusGeometry(1.72, 0.022, 16, 96), matAccent);
+      outerRing.rotation.x = Math.PI / 2;
+      outerRing.position.y = 0.0;
+      arena.add(outerRing);
+
+      // Shrinking safe-zone ring (animates live & with scroll!)
+      const shrinkRing = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.018, 12, 96), matAccent);
+      shrinkRing.rotation.x = Math.PI / 2;
+      shrinkRing.position.y = 0.06;
+      arena.add(shrinkRing);
+
+      // Subtle floating orbital halo outside arena
+      const orbitRing = new THREE.Mesh(
+        new THREE.TorusGeometry(2.15, 0.008, 8, 128),
+        new THREE.MeshBasicMaterial({ color: '#ff2d46', transparent: true, opacity: 0.4 })
+      );
+      orbitRing.rotation.x = Math.PI / 2 + 0.14;
+      arena.add(orbitRing);
+
+      // 2. Architectural City Blocks via InstancedMesh (1 draw call! PDF Ch. 10)
+      const blockGeo = new THREE.BoxGeometry(1, 1, 1);
+      const blockPositions = [];
+      let seed = 0x57a9;
+      const rng = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+      for (let gx = -3; gx <= 3; gx++) {
+        for (let gz = -3; gz <= 3; gz++) {
+          const px = gx * 0.36;
+          const pz = gz * 0.36;
+          if (Math.hypot(px, pz) > 1.28) continue;
+          if (Math.hypot(px, pz) < 0.24) continue; // open center plaza for medallion
+          const h = 0.08 + Math.pow(rng(), 1.6) * 0.56;
+          blockPositions.push([px, h, pz, 0.18 + rng() * 0.08]);
+        }
+      }
+      const cityInst = new THREE.InstancedMesh(blockGeo, matCity, blockPositions.length);
+      const dummy = new THREE.Object3D();
+      blockPositions.forEach(([px, h, pz, w], i) => {
+        dummy.position.set(px, h / 2 - 0.02, pz);
+        dummy.scale.set(w, h, w);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        cityInst.setMatrixAt(i, dummy.matrix);
+      });
+      cityInst.instanceMatrix.needsUpdate = true;
+      cityInst.computeBoundingSphere();
+      arena.add(cityInst);
+
+      // 3. Rotating radar sweep wedge (subtle transparent fan)
+      const sweepGeo = new THREE.RingGeometry(0.18, 1.68, 24, 1, 0, 0.65);
+      const sweepMat = new THREE.MeshBasicMaterial({ color: '#ff2d46', transparent: true, opacity: 0.20, side: THREE.DoubleSide, depthWrite: false });
+      const sweepPivot = new THREE.Group();
+      const sweepMesh = new THREE.Mesh(sweepGeo, sweepMat);
+      sweepMesh.rotation.x = -Math.PI / 2;
+      sweepMesh.position.y = 0.03;
+      sweepPivot.add(sweepMesh);
+      arena.add(sweepPivot);
+
+      // 4. Floating Runner & Hunter Beacon Pins (orbiting cleanly)
+      const pinGeo = new THREE.SphereGeometry(0.068, 20, 20);
+      const beacons = [
+        { angle: 0.4, rad: 0.78, speed: 0.36, mesh: new THREE.Mesh(pinGeo, matRunner) },
+        { angle: 2.3, rad: 0.96, speed: -0.28, mesh: new THREE.Mesh(pinGeo, matRunner) },
+        { angle: 4.1, rad: 0.56, speed: 0.42, mesh: new THREE.Mesh(pinGeo, matRunner) },
+        { angle: 1.2, rad: 0.88, speed: 0.31, mesh: new THREE.Mesh(pinGeo, matAccent) },
+        { angle: 5.2, rad: 0.68, speed: -0.34, mesh: new THREE.Mesh(pinGeo, matAccent) }
+      ];
+      beacons.forEach(b => arena.add(b.mesh));
+
+      // 5. Centerpiece Floating ShadowTag Logo Medallion (live texture swap!)
+      const texLoader = new THREE.TextureLoader();
+      const medMat = new THREE.MeshStandardMaterial({ color: '#ffffff', metalness: 0.05, roughness: 0.25 });
+      const loadLogoTex = (file) => {
+        texLoader.load(file, (tex) => {
+          tex.colorSpace = THREE.SRGBColorSpace; // PDF p. 26: accurate colors!
+          if (medMat.map) medMat.map.dispose();
+          medMat.map = tex;
+          medMat.needsUpdate = true;
+        });
+      };
+      loadLogoTex('logo_13.png');
+      const medFrame = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.68, 0.1), matBase);
+      const medFaceF = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.54), medMat);
+      medFaceF.position.z = 0.053;
+      const medFaceB = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.54), medMat);
+      medFaceB.position.z = -0.053; medFaceB.rotation.y = Math.PI;
+      const medGroup = new THREE.Group();
+      medGroup.add(medFrame, medFaceF, medFaceB);
+      medGroup.position.y = 0.92;
+      arena.add(medGroup);
+
+      // Subtle glass rim ring hovering under medallion
+      const haloGlass = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.014, 16, 64), matGlassRim);
+      haloGlass.rotation.x = Math.PI / 2;
+      haloGlass.position.y = 0.50;
+      arena.add(haloGlass);
+
+      // 6. Fake soft blob shadow plane under base (PDF p. 27: cheapest grounding shadow!)
+      const shCv = document.createElement('canvas');
+      shCv.width = shCv.height = 256;
+      const sctx = shCv.getContext('2d');
+      const sg = sctx.createRadialGradient(128, 128, 16, 128, 128, 120);
+      sg.addColorStop(0, 'rgba(0,0,0,0.52)');
+      sg.addColorStop(1, 'rgba(0,0,0,0)');
+      sctx.fillStyle = sg; sctx.fillRect(0, 0, 256, 256);
+      const shTex = new THREE.CanvasTexture(shCv);
+      const blobShadow = new THREE.Mesh(
+        new THREE.PlaneGeometry(4.4, 4.4),
+        new THREE.MeshBasicMaterial({ map: shTex, transparent: true, opacity: 0.55, depthWrite: false })
+      );
+      blobShadow.rotation.x = -Math.PI / 2;
+      blobShadow.position.y = -0.34;
+      arena.add(blobShadow);
+
+      // Live configurator hooks
+      threeThemeHook = (th) => {
+        matAccent.color.set(th.accent);
+        matAccent.emissive.set(th.accent);
+        sweepMat.color.set(th.accent);
+        orbitRing.material.color.set(th.accent);
+        matBase.color.set(th.light ? '#1e2430' : '#141821');
+        matCity.color.set(th.light ? '#cbd5e1' : '#222836');
+        blobShadow.material.opacity = th.light ? 0.28 : 0.58;
+      };
+      threeLogoHook = (file) => loadLogoTex(file);
+
+      // Smooth pointer parallax (PDF p. 17: small amplitude, damp())
+      const pointer = { x: 0, y: 0 };
+      if (!isMobile && !reduceMotion) {
+        window.addEventListener('pointermove', (e) => {
+          pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+          pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        }, { passive: true });
+      }
+
+      // GSAP ScrollTrigger + Lenis smooth scroll (PDF Ch. 5D + properly synced!)
+      if (window.gsap && window.ScrollTrigger) {
+        gsap.registerPlugin(ScrollTrigger);
+        if (!reduceMotion && window.Lenis) {
+          const lenis = new Lenis({ duration: 1.05, smoothWheel: true });
+          lenis.on('scroll', ScrollTrigger.update);
+          gsap.ticker.add((time) => lenis.raf(time * 1000));
+          gsap.ticker.lagSmoothing(0);
+        }
+
+        const tl = gsap.timeline({
+          defaults: { ease: 'none' },
+          scrollTrigger: { trigger: '#content', start: 'top top', end: 'bottom bottom', scrub: 1 }
+        });
+        const px = isMobile ? 0 : 1.75;
+        // 0 -> 1: Hero -> Arena -> Modes -> Tagging -> Configurator -> CTA
+        tl.to(scrollGroup.position, { x: isMobile ? 0 : -2.05, y: isMobile ? 1.15 : -0.18 }, 0.08)
+          .to(arena.rotation, { x: 0.95, y: 0.5 }, 0.08)
+          .to(shrinkRing.scale, { x: 0.62, y: 0.62 }, 0.08)
+          .to(scrollGroup.position, { x: isMobile ? 0 : px, y: isMobile ? 0.8 : -0.15 }, 0.28)
+          .to(arena.rotation, { x: 0.48, y: 1.6 }, 0.28)
+          .to(scrollGroup.position, { x: isMobile ? 0 : 1.55, y: isMobile ? 0.85 : 0.1 }, 0.52)
+          .to(arena.rotation, { x: 0.62, y: 2.75 }, 0.52)
+          .to(shrinkRing.scale, { x: 0.44, y: 0.44 }, 0.52)
+          .to(scrollGroup.position, { x: isMobile ? 0 : -2.05, y: isMobile ? 0.75 : -0.1 }, 0.72)
+          .to(arena.rotation, { x: 0.42, y: 3.9 }, 0.72)
+          .to(scrollGroup.position, { x: 0, y: isMobile ? 0.65 : 0.2 }, 0.92)
+          .to(camera.position, { z: isMobile ? 9.4 : 7.0 }, 0.92);
+      }
+
+      // Context loss safety (PDF Ch. 11)
+      canvas.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+        renderer.setAnimationLoop(null);
+      });
+      canvas.addEventListener('webglcontextrestored', () => {
+        renderer.setAnimationLoop(animate);
+      });
+
+      // Resize handler
+      window.addEventListener('resize', () => {
+        const w = window.innerWidth, h = window.innerHeight;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, w <= 900 ? 1.5 : 2));
+        renderer.setSize(w, h);
+      });
+
+      // Modern THREE.Timer loop (no deprecated Clock, freezes delta while tab hidden!)
+      const timer = new THREE.Timer();
+      timer.connect(document);
+      let firstFrame = true;
+      let elapsed = 0;
+
+      function animate() {
+        timer.update();
+        const dt = Math.min(timer.getDelta(), 0.05);
+        if (!reduceMotion) {
+          elapsed += dt;
+          sweepPivot.rotation.y = elapsed * 0.85;
+          orbitRing.rotation.z = elapsed * 0.16;
+          medGroup.rotation.y = elapsed * 0.35;
+          medGroup.position.y = 0.92 + Math.sin(elapsed * 1.4) * 0.05;
+          beacons.forEach(b => {
+            const a = b.angle + elapsed * b.speed;
+            b.mesh.position.set(Math.cos(a) * b.rad, 0.22 + Math.sin(elapsed * 2 + b.angle) * 0.03, Math.sin(a) * b.rad);
+          });
+          parallaxRig.rotation.y = THREE.MathUtils.damp(parallaxRig.rotation.y, pointer.x * 0.28, 4, dt);
+          parallaxRig.rotation.x = THREE.MathUtils.damp(parallaxRig.rotation.x, -pointer.y * 0.16, 4, dt);
+        } else {
+          beacons.forEach(b => b.mesh.position.set(Math.cos(b.angle) * b.rad, 0.22, Math.sin(b.angle) * b.rad));
+        }
+
+        renderer.render(scene, camera);
+        if (firstFrame) {
+          firstFrame = false;
+          canvas.classList.add('ready');
+          document.body.classList.add('webgl-ready');
+        }
+      }
+      renderer.setAnimationLoop(animate);
+
+      // Clean stats hook for inspection / debugging (PDF Ch. 10 & 13)
+      window.__shadowtag3d = {
+        getStats: () => ({
+          drawCalls: renderer.info.render.calls,
+          triangles: renderer.info.render.triangles,
+          geometries: renderer.info.memory.geometries,
+          textures: renderer.info.memory.textures
+        })
+      };
+    }
   </script>
 </body>
 </html>
