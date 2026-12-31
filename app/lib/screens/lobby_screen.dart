@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import '../models/game_models.dart';
 import '../services/game_engine.dart';
 import '../theme/shadow_theme.dart';
+import '../widgets/vfx_effects.dart';
 import 'custom_zone_editor_screen.dart';
 import 'match_map_screen.dart';
 
@@ -95,6 +96,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
             controller: widget.controller,
             revealModeBanner:
                 widget.lockRandomMode || state.config.isRandomMode,
+            showRoleReveal: true,
           ),
         ),
       );
@@ -430,27 +432,33 @@ class _LobbyScreenState extends State<LobbyScreen> {
                         final count = state.players.length;
                         final canStart = count >= 3;
                         final missing = 3 - count;
-                        return ElevatedButton(
-                          onPressed:
-                              canStart ? widget.controller.startMatch : null,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: ShadowTheme.signalRed,
-                            disabledBackgroundColor:
-                                ShadowTheme.surfaceElevated,
-                            foregroundColor: ShadowTheme.onAccent,
-                            disabledForegroundColor: ShadowTheme.textSecondary,
-                            padding: const EdgeInsets.symmetric(vertical: 17),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(18),
+                        return ShimmerSweep(
+                          borderRadius: 18,
+                          enabled: canStart,
+                          intensity: 0.30,
+                          child: ElevatedButton(
+                            onPressed:
+                                canStart ? widget.controller.startMatch : null,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: ShadowTheme.signalRed,
+                              disabledBackgroundColor:
+                                  ShadowTheme.surfaceElevated,
+                              foregroundColor: ShadowTheme.onAccent,
+                              disabledForegroundColor:
+                                  ShadowTheme.textSecondary,
+                              padding: const EdgeInsets.symmetric(vertical: 17),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(18),
+                              ),
                             ),
-                          ),
-                          child: Text(
-                            canStart
-                                ? 'Start game'
-                                : 'Need $missing more player${missing == 1 ? '' : 's'} (min 3)',
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w900,
+                            child: Text(
+                              canStart
+                                  ? 'Start game'
+                                  : 'Need $missing more player${missing == 1 ? '' : 's'} (min 3)',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w900,
+                              ),
                             ),
                           ),
                         );
@@ -466,11 +474,20 @@ class _LobbyScreenState extends State<LobbyScreen> {
                     ),
             ),
           ),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 20),
+          body: Stack(
             children: [
-              // Scram-style Game Code Card
-              TacticalPanel(
+              Positioned.fill(
+                child: AmbientParticleField(
+                  count: 16,
+                  opacity: ShadowTheme.isLight ? 0.22 : 0.38,
+                ),
+              ),
+              ListView(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 20),
+                children: [
+                  // Scram-style Game Code Card
+                  PopInEntrance(
+                    child: TacticalPanel(
                 padding: const EdgeInsets.all(18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -540,6 +557,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                     ),
                   ],
                 ),
+              ),
               ),
               const SizedBox(height: 12),
 
@@ -925,6 +943,8 @@ class _LobbyScreenState extends State<LobbyScreen> {
                   ],
                 ),
               ),
+            ],
+          ),
             ],
           ),
         );

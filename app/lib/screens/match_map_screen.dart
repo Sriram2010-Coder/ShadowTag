@@ -16,17 +16,22 @@ import '../services/rust_core.dart';
 import '../services/stats_service.dart';
 import '../services/walkie_talkie_service.dart';
 import '../theme/shadow_theme.dart';
+import '../widgets/role_reveal_overlay.dart';
+import '../widgets/runner_caught_overlay.dart';
+import '../widgets/vfx_effects.dart';
 import 'match_over_screen.dart';
 import 'tag_qr_screen.dart';
 
 class MatchMapScreen extends StatefulWidget {
   final GameSessionController controller;
   final bool revealModeBanner;
+  final bool showRoleReveal;
 
   const MatchMapScreen({
     super.key,
     required this.controller,
     this.revealModeBanner = false,
+    this.showRoleReveal = false,
   });
 
   @override
@@ -66,6 +71,30 @@ class _MatchMapScreenState extends State<MatchMapScreen>
   String? _lastShownError;
   String? _eventToast;
   bool _navigatedToOver = false;
+  bool _roleRevealVisible = false;
+  final Map<String, PlayerRole> _prevPlayerRoles = <String, PlayerRole>{};
+  bool _hasSeededRoles = false;
+  final List<RunnerCatchEvent> _catchQueue = <RunnerCatchEvent>[];
+  RunnerCatchEvent? _activeCatchEvent;
+
+  void _seedPlayerRoles(RoomState state) {
+    _prevPlayerRoles
+      ..clear()
+      ..addEntries(state.players.map((p) => MapEntry(p.id, p.role)));
+    _hasSeededRoles = true;
+  }
+
+  void _pumpCatchQueue() {
+    if (!mounted ||
+        _roleRevealVisible ||
+        _activeCatchEvent != null ||
+        _catchQueue.isEmpty) {
+      return;
+    }
+    setState(() {
+      _activeCatchEvent = _catchQueue.removeAt(0);
+    });
+  }
 
   void _startCountdownTimer() {
     _countdownTimer?.cancel();
@@ -100,6 +129,11 @@ class _MatchMapScreenState extends State<MatchMapScreen>
   @override
   void initState() {
     super.initState();
+    _roleRevealVisible = widget.showRoleReveal;
+    final initialState = widget.controller.state;
+    if (initialState != null) {
+      _seedPlayerRoles(initialState);
+    }
     WidgetsBinding.instance.addObserver(this);
     _pulseController = AnimationController(
       vsync: this,
@@ -118,7 +152,7 @@ class _MatchMapScreenState extends State<MatchMapScreen>
     _syncLockScreenTag();
     _startGpsStream();
     _startCountdownTimer();
-    if (widget.revealModeBanner) {
+    if (widget.revealModeBanner && !_roleRevealVisible) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final modeLabel =
             widget.controller.state?.config.mode.label.toUpperCase();
@@ -389,6 +423,39 @@ class _MatchMapScreenState extends State<MatchMapScreen>
     final state = widget.controller.state;
     if (!mounted || state == null) return;
 
+    var queuedCatchThisTick = false;
+    if (!_hasSeededRoles) {
+      _seedPlayerRoles(state);
+    } else if (state.phase == RoomPhase.active) {
+      final huntersCount =
+          state.players.where((p) => p.role == PlayerRole.hunter).length;
+      final runnersLeft =
+          state.players.where((p) => p.role == PlayerRole.runner).length;
+      for (final p in state.players) {
+        final prevRole = _prevPlayerRoles[p.id];
+        final caughtNow = prevRole == PlayerRole.runner &&
+            (p.role == PlayerRole.spectator || p.role == PlayerRole.hunter);
+        if (caughtNow) {
+          final isInfection = state.config.mode == GameMode.outbreak &&
+              p.role == PlayerRole.hunter;
+          _catchQueue.add(
+            RunnerCatchEvent(
+              nickname: p.nickname,
+              isSelf: p.id == state.self.id,
+              isInfection: isInfection,
+              showRunnersLeft: state.config.mode != GameMode.imposter,
+              huntersCount: huntersCount,
+              runnersLeft: runnersLeft,
+            ),
+          );
+          queuedCatchThisTick = true;
+        }
+      }
+      _seedPlayerRoles(state);
+    } else {
+      _seedPlayerRoles(state);
+    }
+
     final ev = widget.controller.lastEvent;
     final seq = widget.controller.lastEventSeq;
     if (ev != null && seq != _lastHandledEventSeq) {
@@ -407,11 +474,21 @@ class _MatchMapScreenState extends State<MatchMapScreen>
         _showToast('HUNT BEGINS');
       } else if (ev == 'item_used') {
         _showToast('ITEM ACTIVE');
-      } else if (ev == 'player_tagged') {
-        _showToast('RUNNER TAGGED');
+      } else if (ev == 'player_tagged' || ev == 'tag_claim_auto_tagged') {
+        if (!queuedCatchThisTick && _activeCatchEvent == null) {
+          _showToast(
+            state.config.mode == GameMode.outbreak
+                ? 'RUNNER INFECTED · +1 HUNTER'
+                : 'RUNNER OUT',
+          );
+        }
       } else if (ev == 'tag_code_invalid') {
         _showToast('INVALID TAG CODE');
       }
+    }
+
+    if (queuedCatchThisTick) {
+      _pumpCatchQueue();
     }
 
     final err = widget.controller.errorMessage;
@@ -1418,29 +1495,56 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                           ],
                         ),
                       ),
-                      if (_eventToast != null) ...[
-                        const SizedBox(height: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: ShadowTheme.signalRed,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Text(
-                            _eventToast!,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w900,
-                              fontSize: 12,
-                              letterSpacing: 1,
-                              color: Colors.white,
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 280),
+                        switchInCurve: Curves.easeOutBack,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder: (child, anim) => FadeTransition(
+                          opacity: anim,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: const Offset(0, -0.35),
+                              end: Offset.zero,
+                            ).animate(anim),
+                            child: ScaleTransition(
+                              scale: Tween<double>(begin: 0.90, end: 1.0)
+                                  .animate(anim),
+                              child: child,
                             ),
                           ),
                         ),
-                      ],
+                        child: _eventToast == null
+                            ? const SizedBox.shrink(key: ValueKey('no_toast'))
+                            : Padding(
+                                key: ValueKey(_eventToast),
+                                padding: const EdgeInsets.only(top: 8),
+                                child: ShimmerSweep(
+                                  borderRadius: 14,
+                                  period: const Duration(milliseconds: 2200),
+                                  intensity: 0.30,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 8,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: ShadowTheme.signalRed,
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Text(
+                                      _eventToast!,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 12,
+                                        letterSpacing: 1,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                      ),
                       if (isOutOfBounds) ...[
                         const SizedBox(height: 8),
                         Container(
@@ -1492,37 +1596,44 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                   ),
                 ),
                 Positioned(
-                  right: 10,
-                  bottom: 302,
-                  child: Listener(
-                    onPointerDown: (e) => _startPtt(self.role, e.pointer),
-                    onPointerUp: (e) => _stopPtt(e.pointer),
-                    onPointerCancel: (e) => _stopPtt(e.pointer),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 120),
-                      width: _isTransmitting ? 56 : 50,
-                      height: _isTransmitting ? 56 : 50,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: _isTransmitting
-                            ? ShadowTheme.signalRed
-                            : ShadowTheme.surfaceElevated,
-                        border: Border.all(
+                  right: -3,
+                  bottom: 289,
+                  child: ActiveHaloPulse(
+                    color: self.role == PlayerRole.hunter
+                        ? ShadowTheme.signalRed
+                        : ShadowTheme.runnerAccent,
+                    size: 56,
+                    active: _isTransmitting,
+                    child: Listener(
+                      onPointerDown: (e) => _startPtt(self.role, e.pointer),
+                      onPointerUp: (e) => _stopPtt(e.pointer),
+                      onPointerCancel: (e) => _stopPtt(e.pointer),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 120),
+                        width: _isTransmitting ? 56 : 50,
+                        height: _isTransmitting ? 56 : 50,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: _isTransmitting
+                              ? ShadowTheme.signalRed
+                              : ShadowTheme.surfaceElevated,
+                          border: Border.all(
+                            color: _isTransmitting
+                                ? Colors.white
+                                : (self.role == PlayerRole.hunter
+                                    ? ShadowTheme.signalRed
+                                    : ShadowTheme.runnerAccent),
+                            width: 2,
+                          ),
+                        ),
+                        child: Icon(
+                          Icons.mic_rounded,
                           color: _isTransmitting
                               ? Colors.white
                               : (self.role == PlayerRole.hunter
                                   ? ShadowTheme.signalRed
                                   : ShadowTheme.runnerAccent),
-                          width: 2,
                         ),
-                      ),
-                      child: Icon(
-                        Icons.mic_rounded,
-                        color: _isTransmitting
-                            ? Colors.white
-                            : (self.role == PlayerRole.hunter
-                                ? ShadowTheme.signalRed
-                                : ShadowTheme.runnerAccent),
                       ),
                     ),
                   ),
@@ -2046,6 +2157,41 @@ class _MatchMapScreenState extends State<MatchMapScreen>
                   ),
                 ),
               ),
+              if (_roleRevealVisible)
+                Positioned.fill(
+                  child: RoleRevealOverlay(
+                    role: self.role,
+                    mode: state.config.mode,
+                    isHeadStart: state.phase == RoomPhase.headStart,
+                    isRandomMode:
+                        widget.revealModeBanner || state.config.isRandomMode,
+                    onComplete: () {
+                      if (!mounted) return;
+                      setState(() => _roleRevealVisible = false);
+                      if (widget.revealModeBanner) {
+                        _showToast(
+                          'MODE REVEALED: ${state.config.mode.label.toUpperCase()}',
+                        );
+                      }
+                      _pumpCatchQueue();
+                    },
+                  ),
+                ),
+              if (!_roleRevealVisible && _activeCatchEvent != null)
+                Positioned.fill(
+                  child: RunnerCaughtOverlay(
+                    key: ObjectKey(_activeCatchEvent!),
+                    event: _activeCatchEvent!,
+                    onComplete: () {
+                      if (!mounted) return;
+                      setState(() {
+                        _activeCatchEvent = _catchQueue.isNotEmpty
+                            ? _catchQueue.removeAt(0)
+                            : null;
+                      });
+                    },
+                  ),
+                ),
             ],
           ),
         );

@@ -5,6 +5,7 @@ import '../services/fitness_integration_service.dart';
 import '../services/game_engine.dart';
 import '../services/stats_service.dart';
 import '../theme/shadow_theme.dart';
+import '../widgets/vfx_effects.dart';
 import 'home_screen.dart';
 import 'lobby_screen.dart';
 
@@ -90,12 +91,6 @@ class _MatchOverScreenState extends State<MatchOverScreen> {
     }
   }
 
-  String _formatDuration(int seconds) {
-    final m = (seconds ~/ 60).toString().padLeft(2, '0');
-    final s = (seconds % 60).toString().padLeft(2, '0');
-    return '$m:$s';
-  }
-
   @override
   Widget build(BuildContext context) {
     final state = widget.controller.state;
@@ -104,56 +99,102 @@ class _MatchOverScreenState extends State<MatchOverScreen> {
     final accent =
         huntersWon ? ShadowTheme.signalRed : ShadowTheme.runnerAccent;
 
+    final burstColors = huntersWon
+        ? [
+            ShadowTheme.signalRed,
+            ShadowTheme.warningAmber,
+            Colors.white,
+            const Color(0xFFFF6B8A),
+          ]
+        : [
+            ShadowTheme.runnerAccent,
+            const Color(0xFF85CED1),
+            ShadowTheme.fitnessLime,
+            Colors.white,
+          ];
+
     return Scaffold(
       backgroundColor: ShadowTheme.bg,
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(22),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Bold Scram-style hero card
-                  Container(
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: accent,
-                      borderRadius: BorderRadius.circular(28),
-                    ),
-                    child: Column(
-                      children: [
-                        Text(
-                          huntersWon ? 'HUNTERS WIN.' : 'RUNNERS\nSURVIVED.',
-                          textAlign: TextAlign.center,
-                          style: ShadowTheme.heroFont(
-                            size: 34,
-                            height: 0.98,
-                            letterSpacing: -1,
-                            color: huntersWon ? Colors.white : Colors.black,
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: AmbientParticleField(
+              count: 22,
+              color: accent,
+              opacity: 0.36,
+            ),
+          ),
+          SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(22),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Bold Scram-style hero card with pop-in & specular sweep
+                      PopInEntrance(
+                        duration: const Duration(milliseconds: 520),
+                        child: ShimmerSweep(
+                          borderRadius: 28,
+                          period: const Duration(milliseconds: 3200),
+                          intensity: 0.32,
+                          child: Container(
+                            padding: const EdgeInsets.all(24),
+                            decoration: BoxDecoration(
+                              color: accent,
+                              borderRadius: BorderRadius.circular(28),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: accent.withValues(alpha: 0.38),
+                                  blurRadius: 28,
+                                  offset: const Offset(0, 10),
+                                ),
+                              ],
+                            ),
+                            child: Column(
+                              children: [
+                                Text(
+                                  huntersWon
+                                      ? 'HUNTERS WIN.'
+                                      : 'RUNNERS\nSURVIVED.',
+                                  textAlign: TextAlign.center,
+                                  style: ShadowTheme.heroFont(
+                                    size: 34,
+                                    height: 0.98,
+                                    letterSpacing: -1,
+                                    color: huntersWon
+                                        ? Colors.white
+                                        : Colors.black,
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                                AnimatedDurationText(
+                                  seconds: duration,
+                                  style: ShadowTheme.monoFont(
+                                    size: 46,
+                                    color: huntersWon
+                                        ? Colors.white
+                                        : Colors.black,
+                                  ),
+                                ),
+                                Text(
+                                  'TIME',
+                                  style: ShadowTheme.badgeFont(
+                                    size: 11,
+                                    letterSpacing: 1.5,
+                                    color: huntersWon
+                                        ? Colors.white70
+                                        : Colors.black54,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                        const SizedBox(height: 16),
-                        Text(
-                          _formatDuration(duration),
-                          style: ShadowTheme.monoFont(
-                            size: 46,
-                            color: huntersWon ? Colors.white : Colors.black,
-                          ),
-                        ),
-                        Text(
-                          'TIME',
-                          style: ShadowTheme.badgeFont(
-                            size: 11,
-                            letterSpacing: 1.5,
-                            color: huntersWon ? Colors.white70 : Colors.black54,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
+                      ),
+                      const SizedBox(height: 16),
 
                   if (_fitnessEnabled && state != null) ...[
                     TacticalPanel(
@@ -297,7 +338,12 @@ class _MatchOverScreenState extends State<MatchOverScreen> {
               ),
             ),
           ),
-        ),
+          ),
+          ),
+          Positioned.fill(
+            child: ConfettiBurstOverlay(colors: burstColors),
+          ),
+        ],
       ),
     );
   }

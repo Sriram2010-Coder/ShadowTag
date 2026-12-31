@@ -5,6 +5,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../services/lock_screen_service.dart';
 import '../theme/shadow_theme.dart';
+import '../widgets/vfx_effects.dart';
 
 /// Runner screen showing a scannable QR code + 6-digit fallback Tag Code.
 /// Stays visible over the Android lock screen while open.
@@ -71,16 +72,30 @@ class _RunnerTagQrScreenState extends State<RunnerTagQrScreen> {
                   style: ShadowTheme.bodyFont(size: 13.5),
                 ),
                 const SizedBox(height: 24),
-                Container(
-                  padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: QrImageView(
-                    data: qrPayload,
-                    size: 220,
-                    backgroundColor: Colors.white,
+                PopInEntrance(
+                  child: ShimmerSweep(
+                    borderRadius: 24,
+                    period: const Duration(milliseconds: 3400),
+                    intensity: 0.34,
+                    child: Container(
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(24),
+                        boxShadow: [
+                          BoxShadow(
+                            color: ShadowTheme.signalRed.withValues(alpha: 0.28),
+                            blurRadius: 24,
+                            spreadRadius: 2,
+                          ),
+                        ],
+                      ),
+                      child: QrImageView(
+                        data: qrPayload,
+                        size: 220,
+                        backgroundColor: Colors.white,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 24),
@@ -250,18 +265,9 @@ class _HunterQrScannerScreenState extends State<HunterQrScannerScreen> {
                         );
                       },
                     ),
-                    IgnorePointer(
-                      child: Container(
-                        width: 210,
-                        height: 210,
-                        decoration: BoxDecoration(
-                          border: Border.all(
-                            color: ShadowTheme.signalRed,
-                            width: 3,
-                          ),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                      ),
+                    ScannerBeamOverlay(
+                      size: 224,
+                      color: ShadowTheme.signalRed,
                     ),
                   ],
                 ),

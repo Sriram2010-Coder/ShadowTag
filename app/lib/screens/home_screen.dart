@@ -16,6 +16,7 @@ import '../widgets/animated_mode_card.dart';
 import '../widgets/fluid_navigation.dart';
 import '../widgets/micro_interactions.dart';
 import '../widgets/update_sheet.dart';
+import '../widgets/vfx_effects.dart';
 import 'how_it_works_sheet.dart';
 import 'lobby_screen.dart';
 import 'settings_screen.dart';
@@ -469,6 +470,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
+                Positioned.fill(
+                  child: AmbientParticleField(
+                    count: ShadowTheme.isCrystalGlass ? 26 : 18,
+                    opacity: ShadowTheme.isLight ? 0.25 : 0.44,
+                  ),
+                ),
                 NotificationListener<ScrollNotification>(
                   onNotification: _onVerticalScroll,
                   child: PageView(
@@ -854,36 +861,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ],
 
           // Primary Themed Host button (multiplayer only)
-          ElevatedButton(
-            onPressed: () => _hostGame(),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: ShadowTheme.signalRed,
-              foregroundColor: ShadowTheme.onAccent,
-              padding: const EdgeInsets.symmetric(vertical: 17),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+          PopInEntrance(
+            delayMs: 40,
+            child: ShimmerSweep(
+              borderRadius: 14,
+              intensity: 0.28,
+              child: ElevatedButton(
+                onPressed: () => _hostGame(),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: ShadowTheme.signalRed,
+                  foregroundColor: ShadowTheme.onAccent,
+                  padding: const EdgeInsets.symmetric(vertical: 17),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: const Text(
+                  'Host a game',
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                ),
               ),
-            ),
-            child: const Text(
-              'Host a game',
-              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
             ),
           ),
           const SizedBox(height: 10),
-          OutlinedButton(
-            onPressed: _showJoinSheet,
-            style: OutlinedButton.styleFrom(
-              backgroundColor: ShadowTheme.surface,
-              foregroundColor: ShadowTheme.textPrimary,
-              side: BorderSide(color: ShadowTheme.borderBright),
-              padding: const EdgeInsets.symmetric(vertical: 17),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+          PopInEntrance(
+            delayMs: 110,
+            child: OutlinedButton(
+              onPressed: _showJoinSheet,
+              style: OutlinedButton.styleFrom(
+                backgroundColor: ShadowTheme.surface,
+                foregroundColor: ShadowTheme.textPrimary,
+                side: BorderSide(color: ShadowTheme.borderBright),
+                padding: const EdgeInsets.symmetric(vertical: 17),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
               ),
-            ),
-            child: const Text(
-              'Join with a code',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+              child: const Text(
+                'Join with a code',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+              ),
             ),
           ),
           const SizedBox(height: 28),
@@ -1385,12 +1402,13 @@ class _LivePulseRadar extends StatefulWidget {
 }
 
 class _LivePulseRadarState extends State<_LivePulseRadar>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _ctrl;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _ctrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1800),
@@ -1398,7 +1416,17 @@ class _LivePulseRadarState extends State<_LivePulseRadar>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (!_ctrl.isAnimating) _ctrl.repeat();
+    } else {
+      if (_ctrl.isAnimating) _ctrl.stop();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ctrl.dispose();
     super.dispose();
   }
@@ -1537,13 +1565,14 @@ class _RandomModeCard extends StatefulWidget {
 }
 
 class _RandomModeCardState extends State<_RandomModeCard>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _spin;
   bool _pressed = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _spin = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 3600),
@@ -1551,7 +1580,17 @@ class _RandomModeCardState extends State<_RandomModeCard>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (!_spin.isAnimating) _spin.repeat();
+    } else {
+      if (_spin.isAnimating) _spin.stop();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _spin.dispose();
     super.dispose();
   }

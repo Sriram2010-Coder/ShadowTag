@@ -8,6 +8,7 @@ import '../models/game_models.dart';
 import '../services/game_engine.dart';
 import '../services/stats_service.dart';
 import '../theme/shadow_theme.dart';
+import '../widgets/vfx_effects.dart';
 import 'home_screen.dart';
 import 'match_map_screen.dart';
 import 'onboarding_screen.dart';
@@ -204,6 +205,12 @@ class _SplashScreenState extends State<SplashScreen>
         body: Stack(
           alignment: Alignment.center,
           children: [
+            const Positioned.fill(
+              child: AmbientParticleField(
+                count: 26,
+                opacity: 0.45,
+              ),
+            ),
             // Expanding Signal Red shockwave rings
             RepaintBoundary(
               child: AnimatedBuilder(
