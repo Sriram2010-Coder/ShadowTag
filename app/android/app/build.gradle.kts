@@ -64,6 +64,9 @@ android {
                 storePassword = envKeystorePassword
                 keyAlias = envKeyAlias
                 keyPassword = envKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         } else if (hasFileSigning) {
             val alias = keystoreProperties.getProperty("keyAlias")?.trim()
@@ -76,6 +79,9 @@ android {
                     keyPassword = kPass
                     storeFile = if (sPath.startsWith("/")) file(sPath) else rootProject.file(sPath.removePrefix("../"))
                     storePassword = sPass
+                    enableV1Signing = true
+                    enableV2Signing = true
+                    enableV3Signing = true
                 }
             }
         }

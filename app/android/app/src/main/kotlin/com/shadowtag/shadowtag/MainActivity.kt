@@ -426,6 +426,40 @@ class MainActivity : FlutterActivity() {
                                     if (!sameFile) {
                                         srcFile.copyTo(targetFile, overwrite = true)
                                     }
+                                    val archiveInfo = try {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            packageManager.getPackageArchiveInfo(
+                                                targetFile.absolutePath,
+                                                PackageManager.PackageInfoFlags.of(0)
+                                            )
+                                        } else {
+                                            @Suppress("DEPRECATION")
+                                            packageManager.getPackageArchiveInfo(
+                                                targetFile.absolutePath,
+                                                0
+                                            )
+                                        }
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                    if (archiveInfo == null || archiveInfo.packageName != packageName) {
+                                        try {
+                                            targetFile.delete()
+                                        } catch (_: Exception) {}
+                                        try {
+                                            File(updatesDir, "shadowtag_update.tag").delete()
+                                        } catch (_: Exception) {}
+                                        withContext(Dispatchers.Main) {
+                                            if (!isFinishing && !isDestroyed) {
+                                                result.error(
+                                                    "INVALID_APK",
+                                                    "Downloaded APK appears corrupted or invalid. Please retry download.",
+                                                    null
+                                                )
+                                            }
+                                        }
+                                        return@launch
+                                    }
                                     withContext(Dispatchers.Main) {
                                         if (isFinishing || isDestroyed) return@withContext
                                         val uri = FileProvider.getUriForFile(

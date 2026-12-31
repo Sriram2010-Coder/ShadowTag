@@ -379,7 +379,8 @@ class UpdateService {
           (await tagFile.readAsString()).trim() == release.tagName;
       final cachedLen = await file.exists() ? await file.length() : 0;
       final cachedSizeOk = cachedLen > 0 &&
-          (release.apkSizeBytes == null || cachedLen == release.apkSizeBytes);
+          release.apkSizeBytes != null &&
+          cachedLen == release.apkSizeBytes;
 
       if (!(cachedMatchesTag && cachedSizeOk)) {
         var currentUri = Uri.parse(url);
@@ -476,6 +477,9 @@ class UpdateService {
       lastError = 'Download timed out on slow network. Please retry.';
       return false;
     } on PlatformException catch (e) {
+      if (e.code == 'INVALID_APK') {
+        keepFile = false;
+      }
       lastError = e.message ?? 'Installer error (${e.code}).';
       return false;
     } catch (e) {

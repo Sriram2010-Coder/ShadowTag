@@ -76,12 +76,21 @@ jobs:
         shell: bash
         run: |
           APK_PATH="build/app/outputs/flutter-apk/app-release.apk"
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
-          if [[ -n "$APKSIGNER" ]]; then
-            "$APKSIGNER" verify --print-certs "$APK_PATH"
+          BUILD_TOOLS_DIR="$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
+          ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
+          AAPT2="${BUILD_TOOLS_DIR}/aapt2"
+          if [[ -x "$APKSIGNER" ]]; then
+            "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
           else
             echo "::error::apksigner not found in ANDROID_HOME/build-tools."
             exit 1
+          fi
+          if [[ -x "$ZIPALIGN" ]]; then
+            "$ZIPALIGN" -c -P 16 4 "$APK_PATH"
+          fi
+          if [[ -x "$AAPT2" ]]; then
+            "$AAPT2" dump badging "$APK_PATH" | head -n 5
           fi
           CORE_VER="$(grep -E '^version:' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
           mkdir -p ../dist
